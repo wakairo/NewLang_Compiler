@@ -2393,7 +2393,7 @@ tests/p2557/owner-continue/owner-counter-raw-uninitialized.nl	3	P4-UNSPECIFIED-R
 tests/p2557/owner-continue/owner-independent-counter.nl	0	-
 tests/p2557/owner-continue/owner-nested-copy-field-overflow.nl	3	INTEGER-ARITHMETIC-PRECISION
 tests/p2557/owner-continue/owner-root-tuple-continue.nl	0	-
-tests/p2557/owner-continue/owner-root-wrong-domain.nl	3	P14-LOOP-CARRY
+tests/p2557/owner-continue/owner-root-wrong-domain.nl	3	P193-CALL-DOMAIN
 tests/p2557/owner-continue/owner-second-iteration-overflow.nl	3	USIZE-ADDITION-PRECISION
 tests/p2557/owner-continue/owner-sum-loop-finite.nl	0	-
 tests/p2557/owner-continue/owner-sum-loop-kept.nl	0	-
