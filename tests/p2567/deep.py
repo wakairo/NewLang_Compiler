@@ -12,6 +12,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 newlangc, cc = sys.argv[1:3]
 PART = sys.argv[3] if len(sys.argv) > 3 else None  # all of them take too long under ASan for one test
 assert PART in (None, "levels", "pairs-1", "pairs-2", "notes"), PART
@@ -178,8 +181,8 @@ def main():
             accepted(f"40 levels from {start}, by value", by_value(40, start))
             accepted(f"40 levels from {start}, to run", fan_out(40, start, triple=5), 243, starts)
         half = len(PAIRS) // 2
-        for label, (right, wrong) in {None: [*PAIRS.items()], "pairs-1": [*PAIRS.items()][:half],
-                                      "pairs-2": [*PAIRS.items()][half:]}.get(PART, []):
+        for label, (right, wrong) in part({None: [*PAIRS.items()], "pairs-1": [*PAIRS.items()][:half],
+                                           "pairs-2": [*PAIRS.items()][half:]}.get(PART, [])):
             accepted(f"{label}, right", right)
             source.write_text(wrong)
             code, _, stderr, seconds = run(newlangc, "--check", source)

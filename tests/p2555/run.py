@@ -11,6 +11,9 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 FORMS = runpy.run_path(str(HERE / "forms.py"))
@@ -32,6 +35,7 @@ def split(cell):
 
 
 def main(compiler, host, sanitizer, part):
+    mine = turns()
     with TemporaryDirectory(prefix="p2555-") as temporary:
         work = Path(temporary)
         path = work / "form.nl"
@@ -55,6 +59,8 @@ def main(compiler, host, sanitizer, part):
                         shape in ("match", "match-return", "end-break")):
                     continue
                 for values in itertools.product(*((3, 9) if used else (0,) for used in writes)):
+                    if not mine():
+                        continue
                     text = FORMS["believed"](cell, values)
                     if max(FORMS["left"](cell, values)) > 4:
                         refused(text, (cell, values), ("SPAN-ELEMENT-BOUNDS",))
@@ -67,14 +73,18 @@ def main(compiler, host, sanitizer, part):
                         sum(writes) == 2):
                     continue
                 for name, text in FORMS["damaged"](cell):
+                    if not mine():
+                        continue
                     refused(FORMS["DECLARATIONS"] + text + EMPTY, (cell, name), DUTIES)
         else:
             for cell in itertools.product(FORMS["TARGETS"], (False, True), (False, True)):
-                if cell[0] != "own":
+                if cell[0] != "own" and mine():
                     accepted(FORMS["DECLARATIONS"] + FORMS["nested"](*cell) + EMPTY, cell)
             chosen = [cell for cell in CELLS if split(cell)]
             others = [cell for cell in CELLS if not split(cell)][::11]
             for number, cell in enumerate((chosen + others)[int(part)::3]):
+                if not mine():
+                    continue
                 text, calls = FORMS["program"](cell)
                 name = "-".join(cell[:3]) + "".join(map(str, cell[3]))
                 accepted(text + EMPTY, name)

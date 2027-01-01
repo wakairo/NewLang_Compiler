@@ -23,6 +23,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import INDEX, part  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
 
@@ -111,12 +114,13 @@ def main():
     kept = sorted((HERE / "kept").glob("*.nl"))
     assert kept
     with ThreadPoolExecutor(4) as pool:
-        list(pool.map(check, programs))
-        list(pool.map(check_kept, kept))
-    with TemporaryDirectory(prefix="p2590-") as directory:
-        check_reported(directory)
-        check_faulty(directory)
-    check_memory()
+        list(pool.map(check, part(programs)))
+        list(pool.map(check_kept, part(kept)))
+    if INDEX == 0:
+        with TemporaryDirectory(prefix="p2590-") as directory:
+            check_reported(directory)
+            check_faulty(directory)
+        check_memory()
     print(len(programs), "programs,", sum(map(len, wrong.values())), "changes")
 
 

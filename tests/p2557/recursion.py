@@ -11,6 +11,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part, turns  # noqa: E402
+
 # These programs become C and run to their end.
 RIGHT = {
     "fact": """fn fact(n: u64) -> u64 { if (n < u64(2)) { return u64(1); } else { unit }; let r = fact(n - u64(1)); if (r < u64(1000000)) { if (n < u64(1000)) { r * n } else { r } } else { r } }
@@ -491,7 +494,10 @@ def main():
     with TemporaryDirectory(prefix="newlang-recursion-") as temporary, ThreadPoolExecutor(2) as pool:
         root = Path(temporary)
         safe = [(f"safe-{name}", WRONG[name][1].replace("usize(99)", "usize(0)")) for name in SAFE]
-        failures = [f for f in (*pool.map(right, [*RIGHT.items(), *safe]), *pool.map(wrong, WRONG.items())) if f]
+        failures = [f for f in (*pool.map(right, part([*RIGHT.items(), *safe])),
+                                *pool.map(wrong, part(WRONG.items()))) if f]
+        mine = turns()
+
         def stops(name, done, expected):
             if expected is None and not isinstance(done, str):  # both are right, but a crash is not
                 expected = done.returncode != 0
@@ -501,24 +507,35 @@ def main():
 
         for name, text in DEEP.items():
             for depth, limit, expected in ((100, None, False), (10000000, None, True), (100, 256, True)):
+                if not mine():
+                    continue
                 defines = ["-O0", *([f"-DNEWLANG_RECURSION_STACK={limit}"] if limit else [])]
                 stops(f"{name} {depth} {limit}", run(root, name, (text + MAIN).replace("DEPTH", str(depth)), defines),
                       expected)
         for level in ("-O0", "-O2"):
             for depth, limit, expected in ((20, 1048576, False), (1, 8192, True), (10000, 1048576, True)):
+                if not mine():
+                    continue
                 stops(f"wide {level} {depth} {limit}",
                       run(root, "wide", WIDE.replace("DEPTH", str(depth)),
                           [level, f"-DNEWLANG_RECURSION_STACK={limit}"]),
                       None if expected and level == "-O2" else expected)
+        # These take the longest. No run of seven takes two of them.
+        if mine():
+            stops("large", run(root, "large", LARGE), False)
         for depth, limit, expected in ((20, None, False), (100, 32768, True), (3000, None, True)):
+            if not mine():
+                continue
             defines = ["-O0", *([f"-DNEWLANG_RECURSION_STACK={limit}"] if limit else [])]
             text = CHAIN.replace("DEPTH", str(depth)).replace("TOTAL", str(12 * depth))
             stops(f"chain {depth} {limit}", run(root, "chain", text, defines), expected)
-        stops("unused", run(root, "unused", UNUSED), False)
-        stops("large", run(root, "large", LARGE), False)
+        if mine():
+            stops("unused", run(root, "unused", UNUSED), False)
         driver = root / "threads.c"
         driver.write_text(THREADS)
         for depth, expected in ((100, False), (10000000, True)):
+            if not mine():
+                continue
             text = (DEEP["plain"] + MAIN).replace("DEPTH", str(depth))
             stops(f"threads {depth}", run(root, "threaded", text, ["-O0", "-Dmain=nl_main", "-c"], driver), expected)
         (root / "deep.nl").write_text(
@@ -533,6 +550,8 @@ def main():
             stops(f"library {depth}", subprocess.run([root / "use", str(depth)], capture_output=True, text=True,
                                                      timeout=60), expected)
         for level in ("-O0", "-O1", "-O2", "-O3"):
+            if not mine():
+                continue
             try:
                 done = run(root, "spin", SPIN, [level, "-Wno-infinite-recursion"], seconds=2)
             except subprocess.TimeoutExpired as spinning:
@@ -540,7 +559,7 @@ def main():
                     raise
             else:
                 stops(f"spin {level}", done, True)
-        for case in ENDLESS.items():
+        for case in part(ENDLESS.items()):
             done = run(root, *case, ["-O0", "-Wno-infinite-recursion"])
             if isinstance(done, str) or done.returncode == 0 or "recursion limit" not in done.stderr:
                 failures.append(f"{case[0]}: {done}")

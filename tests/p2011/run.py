@@ -8,6 +8,9 @@ from tempfile import TemporaryDirectory
 
 from fixtures import controls, positives, variants
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1957" / "run.py"))
@@ -129,10 +132,13 @@ def verify(work, source, compiler, verdict=(0, 0, None)):
 
 def main(compiler, cc, sanitizer, record=None):
     scope = TemporaryDirectory(prefix="p2011-") if record is None else nullcontext(record)
+    mine = turns()
     with scope as directory:
         work = Path(directory)
         for cases in (positives(), controls()):
             for name, source, expected in cases:
+                if not mine():
+                    continue
                 case = work / name
                 case.mkdir(parents=True)
                 raw = verify(case, source, compiler)
@@ -143,6 +149,8 @@ def main(compiler, cc, sanitizer, record=None):
                 native(case, cc, sanitizer, watched, stdout)
                 print(name, stdout.decode().strip().replace("\n", " -> "), flush=True)
         for name, source, verdict in variants():
+            if not mine():
+                continue
             case = work / name
             case.mkdir(parents=True)
             raw = verify(case, source, compiler, verdict)

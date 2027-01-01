@@ -15,6 +15,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 newlangc, cc, sanitizer, *others = sys.argv[1:]
 FLAGS = ["-std=c17", "-Wall", "-Wextra", "-Werror"]
 if sanitizer != "none":
@@ -304,7 +307,7 @@ def wrong(name):
 
 
 with ThreadPoolExecutor() as pool:
-    failures = [*filter(None, pool.map(right, RIGHT)), *filter(None, pool.map(wrong, WRONG))]
+    failures = [*filter(None, pool.map(right, part(RIGHT))), *filter(None, pool.map(wrong, part(WRONG)))]
 print(*failures, sep="\n")
 print(f"{len(RIGHT)} programs run, {len(WRONG)} refused, {len(failures)} failures")
 sys.exit(bool(failures))

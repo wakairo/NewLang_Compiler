@@ -9,6 +9,9 @@ from tempfile import TemporaryDirectory
 
 from fixtures import negatives, positives
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
 
 sys.dont_write_bytecode = True
@@ -89,16 +92,17 @@ def negative(directory, source, status, compiler):
 
 def suite(args, root):
     accepted = taken = rejected = 0
-    for name, text, oracle in positives():
-        if name in SHARED:
-            continue
+    cases = [case for case in positives() if case[0] not in SHARED]
+    others = list(negatives())
+    assert len(cases) == 102 and len(others) == 12
+    for name, text, oracle in part(cases):
         directory = root / name
         directory.mkdir()
         source = directory / (name + ".nl")
         source.write_bytes(text.encode())
         positive(directory, source, oracle, args.compiler, args.cc, args.sanitizer)
         accepted += 1
-    for name, text, status in negatives():
+    for name, text, status in part(others):
         directory = root / name
         directory.mkdir()
         source = directory / (name + ".nl")
@@ -109,7 +113,6 @@ def suite(args, root):
         else:
             negative(directory, source, status, args.compiler)
             rejected += 1
-    assert accepted == 102 and taken + rejected == 12
     print(f"{accepted} positive sources, {taken} taken by the ordinary emitter and {rejected} output-preserving refusals")
 
 

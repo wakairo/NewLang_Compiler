@@ -10,6 +10,9 @@ from string import Template
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
@@ -472,7 +475,7 @@ def main(compiler, host, sanitizer):
         with ThreadPoolExecutor(4) as pool:
             for work, items in ((pair, PAIRS.items()), (rejected, negatives), (owned, ("u8", "i32", "usize")),
                                 (lowered, emitted), (accepted, natives)):
-                list(pool.map(work, items))
+                list(pool.map(work, part(items)))
         print(f"{len(natives)} native and {len(emitted)} emitted programs, "
               f"{len(negatives)} rejections one step wider", flush=True)
 
