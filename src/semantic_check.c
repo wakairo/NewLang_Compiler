@@ -25562,7 +25562,7 @@ static bool decide_definition(Check *check, size_t function, CallsMade calls,
         return true;
     if (trial->status == NL_CHECK_OUT_OF_MEMORY)
         return false;
-    if (asked)
+    if (asked && trial->status != NL_CHECK_OK)
         asked[function - 1] = summaries_lack(trial);
     bool passes = false;
     FunctionSummary *s;
