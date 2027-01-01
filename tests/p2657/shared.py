@@ -15,7 +15,7 @@ struct Bare { at: ptr<Page>, mem: Allocation }
 sum Side { Left, Right, }
 fn main() -> unit { unit }
 """
-ENTRY = """export(c) fn go%d(c: bool, d: bool) -> u8 {
+ENTRY = """%sexport(c) fn go%d(c: bool, d: bool) -> u8 {
     match try_allocate_one<Page>() {
         None => { u8(0) },
         Some(one) => { match try_allocate_one<Page>() {
@@ -27,11 +27,14 @@ ENTRY = """export(c) fn go%d(c: bool, d: bool) -> u8 {
                 let OneBacking { allocation: n, raw: t } = two; let u = into_slot<Page>(t);
                 let q = loan_read(%s) { |x| initialize(u, Page { no: u8(3) }, x) };
                 let a = Bare { at: p, mem: m }; let b = Bare { at: q, mem: n };
-                let k = %s;
                 %s
             },
         } },
     }
+}
+"""
+FUNCTION = """fn pick%d(a: Bare, b: Bare, life: LifetimeDomain, c: bool%s) -> u8 {
+    let p = a@at; let k = %s; %s
 }
 """
 OPEN = "let Bare { at: at%s, mem: mem%s } = %s; "
@@ -42,6 +45,19 @@ CLOSE = (OPEN % ("K", "K", "k")
          + END % ("K", "life", "K", "K", "K"))
 DONE = OPEN % ("E", "E", "z") + END % ("E", "life", "E", "E", "E")
 DOMAINS = "finalize_domain(life); finalize_domain(other); no"
+
+
+def entry(number, life, selection, after, function):
+    """The entry of this number, which selects itself or in a function."""
+    if function:
+        if "other" in selection:
+            formal, actual, close = ", other: LifetimeDomain", ", other", ""
+        else:
+            formal, actual, close = "", "", "finalize_domain(other); "
+            after = after.replace(close, "")
+        return ENTRY % (FUNCTION % (number, formal, selection, after), number, life,
+                        f"{close}pick{number}(a, b, life, c{actual})")
+    return ENTRY % ("", number, life, f"let k = {selection}; {after}")
 
 
 def edge(kept, ended, how, life="life", ends=True):
@@ -98,10 +114,10 @@ def main():
         flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
     hows = {"as it is": (2, 3), "rebuild": (2, 3), "change": (20, 30), "again": (20, 30)}
     ways = ("if", "match", "allocation", "break")
-    sources, expected = {}, {}
+    bodies, expected = {}, {}
     for number, (way, one, two) in enumerate(product(ways, hows, hows)):
         body = join(way, edge("a", "b", one), edge("b", "a", two))
-        sources[number] = ENTRY % (number, "life", body, CLOSE + DOMAINS)
+        bodies[number] = body
         left, right = hows[one][0], hows[two][1]
         turns = []
         for fail in range(-1, 8):
@@ -118,10 +134,15 @@ def main():
             loop(again("x", "u8(5)"), ("", "z")), loop(again("z", "u8(6)"), again("x", "u8(4)")))),
     )
     for left, right, body in loops:
-        number = len(sources)
-        sources[number] = ENTRY % (number, "life", body, CLOSE + DOMAINS)
+        number = len(bodies)
+        bodies[number] = body
         expected[str(number)] = " " + " ".join(
             map(str, [left, right] * 2 + [0] * 4 + [1] * 4 + [left, right] * 12))
+    sources = {number: entry(number, "life", body, CLOSE + DOMAINS, False)
+               for number, body in bodies.items()}
+    for number, body in bodies.items():
+        sources[number + 100] = entry(number + 100, "life", body, CLOSE + DOMAINS, True)
+        expected[str(number + 100)] = expected[str(number)]
     kept = edge("a", "b", "as it is"), edge("b", "a", "as it is")
     wrong = {
         "two Domains": ("other", (edge("a", "b", "as it is", "other"), kept[1]), CLOSE + DOMAINS),
@@ -141,27 +162,25 @@ def main():
         ended = OPEN % ("x", "x", "x") + END % ("x", "life", "x", "x", "x")
         first = ("let old = loan_read(life) { |x| let r = ref_from_ptr(read, p, x); "
                  "let value = read(r@no); unit }; ")
-        for reason, text, code in (
+        programs = [(reason, "life", text, CLOSE + DOMAINS, code) for reason, text, code in (
             ("another Domain", loop(("", "z"), again("x", "u8(7)", "other")), "DOMAIN-MISMATCH"),
             ("one owner twice", loop(("", "z"), ("", "z")), "P3-USE-AFTER-CONSUME"),
             ("left behind", loop(("", "z"), again("z", "u8(7)")), "P3-USE-AFTER-CONSUME"),
             ("ended and handed on", loop((ended, "x"), ("", "z")), "P3-USE-AFTER-CONSUME"),
             ("pointer from before", loop(("", "z"), ("", "x"), first), "P3-STALE-POINTER"),
             ("nobody ends one", loop(("", "z"), ("", "x")).replace(DONE, ""), "P5-SCOPE-OBLIGATION"),
-        ):
-            source.write_text(PRELUDE + ENTRY % (0, "life", text, CLOSE + DOMAINS))
+        )]
+        programs += [(f"{way}, {reason}", life, join(way, *edges), after,
+                      "DOMAIN-MISMATCH" if reason == "two Domains" else "")
+                     for way, (reason, (life, edges, after)) in product(ways, wrong.items())]
+        for (reason, life, text, after, code), function in product(programs, (False, True)):
+            source.write_text(PRELUDE + entry(0, life, text, after, function))
             for mode in (("--check",), ("--emit-c-library", output / "wrong")):
                 result = invoke(compiler, *mode, source)
-                if result.returncode != 3 or code not in result.stderr:
-                    raise SystemExit(f"loop, {reason}: {result}")
-        for way, (reason, (life, edges, after)) in product(ways, wrong.items()):
-            source.write_text(PRELUDE + ENTRY % (0, life, join(way, *edges), after))
-            for mode in (("--check",), ("--emit-c-library", output / "wrong")):
-                result = invoke(compiler, *mode, source)
-                if result.returncode != 3 or (
-                        reason == "two Domains" and "DOMAIN-MISMATCH" not in result.stderr):
-                    raise SystemExit(f"{way}, {reason}: {result}")
-    print(f"{len(sources)} selections pass; {len(ways) * len(wrong) + 6} are refused")
+                # A function with two Domains does not know which one a loop needs.
+                if result.returncode != 3 or not function and code not in result.stderr:
+                    raise SystemExit(f"{reason}, {function}: {result}")
+    print(f"{len(sources)} selections pass; {2 * len(programs)} are refused")
 
 
 if __name__ == "__main__":

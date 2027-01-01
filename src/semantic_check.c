@@ -14268,6 +14268,70 @@ static bool selected_product(const NLSemanticContext *c, NLTypeId type)
            nl_shared_owner_fields(c, type, roles);
 }
 
+/* The Domain that a definition assumes for the formals that it selects from:
+ * one that governs a formal on some edge, or the only one there is. Every call
+ * checks the real one. */
+static NLDomainId assumed_governor(const Check *check, NLTypeId type,
+                                   const NLSemanticContext *const *post,
+                                   const NLCheckedResult *results, size_t count)
+{
+    size_t roles[3];
+    if (!check->definition ||
+        !nl_shared_owner_fields(check->context, type, roles))
+        return 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLValueId link =
+            post[i]->values[results[i].value - 1].fields[roles[0]];
+        const NLPlaceId root = post[i]->values[link - 1].reference.place;
+        for (size_t j = 0; root && j < count; ++j)
+            if (root <= post[j]->place_count &&
+                post[j]->places[root - 1].governing_domain)
+                return post[j]->places[root - 1].governing_domain;
+    }
+    return check->symbolic_domains == 1 ? 1 : 0;
+}
+
+/* A formal package without a Domain of its own says nothing of the Domain that
+ * governs it. Model it when it is selected, as the first use of it would. */
+static bool model_shared_owner(Check *check, NLValueId payload,
+                               NLDomainId domain, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticValueView owner = c->values[payload - 1];
+    size_t roles[3], parts[3];
+    if (!domain || !nl_shared_owner_fields(c, owner.type, roles))
+        return true;
+    const NLSemanticValueView link = c->values[owner.fields[roles[0]] - 1];
+    const NLValueId allocation = owner.fields[roles[1]];
+    const NLPlaceId root = link.reference.place;
+    if (!symbolic_owner_pointer(check, &link) ||
+        c->values[allocation - 1].allocation_region ||
+        !c->places[root - 1].live || c->places[root - 1].placement.region ||
+        c->places[root - 1].incarnation != link.reference.incarnation ||
+        (c->places[root - 1].governing_domain &&
+         c->places[root - 1].governing_domain != domain))
+        return true;
+    for (size_t i = 0; i < check->symbolic_owner_values; ++i) {
+        const NLSemanticValueView original = c->values[i];
+        if (original.type != owner.type ||
+            original.field_count != owner.field_count ||
+            !nl_shared_owner_fields(c, original.type, parts) ||
+            original.fields[parts[1]] != allocation ||
+            !nl_same_reference(
+                link.reference,
+                c->values[original.fields[parts[0]] - 1].reference))
+            continue;
+        govern_symbolic_root(c, root, domain);
+        if (!host(check, nl_raw_model_definition_root(c, root), span))
+            return false;
+        const NLBackingRegionId region = c->places[root - 1].placement.region;
+        c->values[allocation - 1].allocation_region = region;
+        nl_sem_end_value(c, c->regions[region - 1].definition_allocation);
+        return true;
+    }
+    return true;
+}
+
 /* Find the whole owner that this edge hands on, if it hands on one. */
 static bool selected_owner(Check *edge_check, NLTypeId type, NLValueId id,
                            SelectedOwner *edge, NLSourceSpan span)
@@ -14286,6 +14350,10 @@ static bool selected_owner(Check *edge_check, NLTypeId type, NLValueId id,
         const NLTypeId pointer = c->types[type - 1].field_types[roles[0]];
         const NLReferenceFacts link = c->values[members[0] - 1].reference;
         NLCheckDiagnostic unused;
+        if (link.place && link.place <= c->place_count)
+            match_definition_allocation(
+                edge_check, members[1],
+                c->places[link.place - 1].placement.region);
         if (nl_owner_package_relations(c, members,
                                        c->types[pointer - 1].view.target, id,
                                        span, &unused) != NL_CHECK_OK)
@@ -14399,13 +14467,16 @@ static bool take_selected_owners(Check *check, NLTypeId type,
     const NLSemanticContext *const entry = check->context;
     const SelectedOwner *first = NULL;
     bool one = true, kept = true, rooted = true;
+    const NLDomainId assumed =
+        assumed_governor(check, type, post, results, count);
     for (size_t i = 0; i < count; ++i) {
         SelectedOwner *const edge = &edges[i];
         if (!host(check, nl_sem_clone(post[i], &edge->checked), span))
             goto none;
         Check trial = *check;
         trial.context = edge->checked;
-        if (!selected_owner(&trial, type, results[i].value, edge, span)) {
+        if (!model_shared_owner(&trial, results[i].value, assumed, span) ||
+            !selected_owner(&trial, type, results[i].value, edge, span)) {
             /* The parts of this package do not belong together. That is the
              * reason to refuse the join, whatever the other edges do. */
             bool same = results[0].value <= entry->value_count;
@@ -18216,7 +18287,10 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
         return false;
     Check trial = *check;
     trial.context = edge.checked;
-    if (!selected_owner(&trial, type, initial, &edge, span)) {
+    if (!model_shared_owner(&trial, initial,
+                            check->definition && check->symbolic_domains == 1,
+                            span) ||
+        !selected_owner(&trial, type, initial, &edge, span)) {
         if (trial.status != NL_CHECK_OK)
             inherit_check_diagnostic(check, &trial);
         else
