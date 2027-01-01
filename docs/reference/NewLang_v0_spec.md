@@ -3907,7 +3907,7 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 §16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum と、§26.26a の `Option` の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` の発行は §3.2a に従う。
 
-この積の field に §3.2c の `HeapArray<T>` も使える。それを持つ完成した積 `S` は、普通の非 generic 関数の `ref<read,S>` と `ref<write,S>` の仮引数で借りられる。
+この積の field に §3.2c の `HeapArray<T>` も使える。`HeapArray<T>` を持ち、ほかに責務を持つ field の無い完成した積も、同じように field に使え、これを繰り返してよい。責務、全体の移転、部分移動の禁止は、外の積にそのまま掛かる。`HeapArray<T>` を持つ完成した積 `S` は、普通の非 generic 関数の `ref<read,S>` と `ref<write,S>` の仮引数で借りられる。
 
 ### 16.3.8 自己 pointer 型と普通の Copy 積の混在
 
@@ -3930,7 +3930,7 @@ member_decl := field_name ':' member_type
 
 §28 の同じ意味的単位に関連する名を集め、重複を検査してからフィールド型と関数署名を解決する。同じ単位の後方の宣言を参照できる。フィールド型は宣言の型環境で解決する。値渡しの内包関係は有限で閉路がなく、積の定義と使う具象 family は、署名と各本体の独立検査に先立ち完結している必要がある。未使用でも、不正な型適用、未解決名、重複宣言・ラベル、閉路、不完全な定義を拒否する。整合した型とフィールドは一度だけ登録する。失敗時は部分的な型、関数、発行済み値を公開しない。前方宣言構文は要らない。
 
-フィールドには、既に source に適格な storable scalar（signed、unsigned、modular、`usize`、`bool`、`byte`、`unit`）か、適格で完結した普通の積を使う。積は具体的な普通の積又は既存 family の明示適用である。ここで選ぶ Copy 積の field に sum、`ptr`、Array を置く形式は Deferred。family は未使用でも定義を検査し、具象化では §21.4a の実引数を登録済みフィールド型に代入して、各型と target layout を確かめる。宣言と順序付き実型引数が型を識別する。記憶表現や等しい値から型を同一視しない。積と構成要素は §§4.2、4.5–8、21、23 の Sized・Copy を満たす。Copy は Discardable を含み、適用される名義型の強い制約を保つ。無制約の Sized 仮引数の Copy を仮定しない。フィールドは実型と宣言 index で識別する。
+フィールドには、既に source に適格な storable scalar（signed、unsigned、modular、`usize`、`bool`、`byte`、`unit`）か、適格で完結した普通の積を使う。積は具体的な普通の積又は既存 family の明示適用である。§16.3 の、自分への link を持つ完成した積も使え、その `ptr` の由来は、外の積を Copy・移転しても変わらない。ここで選ぶ Copy 積の field に sum、`ptr`、Array を置く形式は Deferred。family は未使用でも定義を検査し、具象化では §21.4a の実引数を登録済みフィールド型に代入して、各型と target layout を確かめる。宣言と順序付き実型引数が型を識別する。記憶表現や等しい値から型を同一視しない。積と構成要素は §§4.2、4.5–8、21、23 の Sized・Copy を満たす。Copy は Discardable を含み、適用される名義型の強い制約を保つ。無制約の Sized 仮引数の Copy を仮定しない。フィールドは実型と宣言 index で識別する。
 
 ### source と値の操作
 
@@ -3947,7 +3947,7 @@ member_decl := field_name ':' member_type
 
 実 target と宣言 index のある実構成要素から、有効な size、alignment、範囲、非重複とフィールドの対応を求める。§23 は検証された対応表の下で実装による記憶順の選択を許す。padding は意味値の一部ではない。直接 C17 では、`usize` を担う `size_t` などについて実 target の範囲・size・alignment を確認し、実フィールドとコンテナの配置を確認する。仮定が欠ける又は矛盾する場合は checked output を発行しない。これらは対象側の条件であり、公開 offset、記憶順、ABI、FFI の選択は行わない。
 
-checked artifact の証拠では、単位、型、実フィールド、実 source の値、元の配置と子、初期化と呼出し順、仮引数・結果、scope と効果を、同じ issuer と world に対応づける。既往の rollback を保ち、未検証の source／backend 対応を、実際の規則違反と区別する。§16.3 の再帰積・実権限を運ぶ積とは、同じ単位でも各カテゴリの意味と適格性を保つ。失敗した普通の構築を別の特権操作へ読むことはできない。新しい Array／sum／pointer／ref／span、住所 token、affine member、generic call、部分 move、field-by-field 初期化や別コンパイルの source はこの選択から生じない。
+checked artifact の証拠では、単位、型、実フィールド、実 source の値、元の配置と子、初期化と呼出し順、仮引数・結果、scope と効果を、同じ issuer と world に対応づける。既往の rollback を保ち、未検証の source／backend 対応を、実際の規則違反と区別する。§16.3 の再帰積・実権限を運ぶ積とは、同じ単位でも各カテゴリの意味と適格性を保つ。失敗した普通の構築を別の特権操作へ読むことはできない。ここで選んだ型のほかに、新しい Array／sum／pointer／ref／span、住所 token、affine member、generic call、部分 move、field-by-field 初期化や別コンパイルの source はこの選択から生じない。
 
 
 ---
