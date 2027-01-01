@@ -3907,7 +3907,7 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 §16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum と、§26.26a の `Option` の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` の発行は §3.2a に従う。
 
-この積の field に §3.2c の `HeapArray<T>` も使える。`HeapArray<T>` を持ち、ほかに責務を持つ field の無い完成した積も、同じように field に使え、これを繰り返してよい。責務、全体の移転、部分移動の禁止は、外の積にそのまま掛かる。`HeapArray<T>` を持つ完成した積 `S` は、普通の非 generic 関数の `ref<read,S>` と `ref<write,S>` の仮引数で借りられる。
+この積の field に §3.2c の `HeapArray<T>` も使える。`HeapArray<T>` だけを責務として持つ完成した積も、同じように field に使え、入れ子の深さで決めない。責務、全体の移転、部分移動の禁止は、外の積にそのまま掛かる。`HeapArray<T>` を持つ完成した積 `S` は、普通の非 generic 関数の `ref<read,S>` と `ref<write,S>` の仮引数で借りられる。
 
 ### 16.3.8 自己 pointer 型と普通の Copy 積の混在
 
@@ -3965,7 +3965,7 @@ checked artifact の証拠では、単位、型、実フィールド、実 sourc
 | `r@label` | scoped ordinary ref の binding 又は formal `r` から、実際の fixed child に同じ mode の ordinary ref を導出する。parent loan、governing lifetime と actual field の依存を保持する。 |
 | §17.4 の ordinary ref 操作 | 実際に得た fixed child の ref に §17.4 を適用する。direct の `r@label` を実参照の引数に書ける。 |
 
-この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。§3.2c の `HeapArray<T>` の field には、`r@label` と、`loan_read(local@label)`／`loan_write(local@label)` だけを適用し、得た ref は `array_span` と、§3.2c の「持ち主の入替え」の操作にだけ使える。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
+この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。§3.2c の `HeapArray<T>` の field には、`r@label` と、`loan_read(local@label)`／`loan_write(local@label)` だけを適用し、得た ref は `array_span` と、§3.2c の「持ち主の入替え」の操作にだけ使える。`HeapArray<T>` を持つ積の field（§16.3.7）も同じ書き方で借りられ、得た ref は、深さによらず、その積を直接借りた ref と同じに扱う。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
 
 `replace` は actual 旧値を返し、固定フィールドと enclosing root の incarnation を保つ。Change の対象は選んだ child と必要な祖先の current fact。sum field の全体を置換した場合には §26.7 に従い旧 occurrence を終了して該当する新しい occurrence を開始する。既に別であると証明した sibling の値と occurrence は保つ。効果を受ける place への依存を持つ capability が live な場合は、通常の競合条件で拒否する。caller-visible ref を受け取る known direct helper でも actual projection・mode・caller scope と effect を各 call で照合する。
 
@@ -7245,7 +7245,7 @@ consuming `Variant(binding)` はactive payload valueをfresh bindingへtransfer�
 
 **直和の値は、現在の variant の payload が持つ責務を、そのまま運ぶ。** 直和に入れても、移しても、取り出しても、責務は増えず、減らず、別の持ち主の責務に変わらない。payload の無い variant と、持ち主を含まない payload の variant は、責務を運ばない。
 
-この節の「持ち主の値」は、`HeapArray<T>` と、`HeapArray<T>` を field に持ち、ほかに責務を持つ field の無い完成した積（§16.3.7）である。この節の規則は、持ち主の値を payload に持つ `Option` と、§26.1 の利用者の直和に適用する。
+この節の「持ち主の値」は、`HeapArray<T>` と、`HeapArray<T>` だけを責務として持つ完成した積（§16.3.7。入れ子の深さで決めない）である。この節の規則は、持ち主の値を payload に持つ `Option` と、§26.1 の利用者の直和に適用する。
 
 使える位置は、ordinary local、普通の非 generic 関数の by-value parameter と result、by-value の `match` の対象、`if` と `match` の結果、`loop` の `break` の値、`return` の値とする。
 

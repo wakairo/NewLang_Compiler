@@ -849,8 +849,8 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 
 ### DI-066 — 持ち主や自分への link を持つ積を、別の積の field に置く（Issue #2662）
 
-- **決定：** C、2027-01-01。errata E9。 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270134835)
+- **決定：** C、2027-01-01。errata E9。 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270134835) · [借り方と直和](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270291389)
 - **旧規則との関係：** 旧 Draft 17.49 §4.5 は、Copy と Discardable を field の型から導く。旧 §16.4 は、再帰の積と affine な値の field を選ばなかった。`HeapArray<T>` は旧版に無い。責務を型から導く規則は同じで、置ける型だけを足す。
 - **KEEP：** 取り出すのは全体分解だけで、field だけの消費は無い（§§3.2c、16.1）。黙った解放は無い。`ptr` を写しても、指す先の権限は増えない。
-- **選び方：** field に置けるかは、型の種類で決め、深さや個数で決めない。
+- **選び方：** field に置けるか、借りられるか、直和で運べるかは、型の種類で決め、深さや個数で決めない。内側の積を参照越しに入れ替える形は、前から選ばない（§3.2c）。
 - **DEFER：** Copy の積の field の直和、`ptr`、Array（§16.4）。`Allocation`、`Storage`、`LifetimeDomain` を持つ積の field。
