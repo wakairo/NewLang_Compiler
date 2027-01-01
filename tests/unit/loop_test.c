@@ -279,7 +279,7 @@ static bool workload(size_t w)
         NLValueId capability = b->bindings[symbol - 1].view.value;
         b->values[capability - 1].carrier = NL_CARRIER_LOOSE;
         b->values[capability - 1].owner_place = 0;
-        CHECK(nl_control_state_project(entry, b, &post) ==
+        CHECK(nl_control_state_project(entry, b, false, &post) ==
                   NL_CHECK_SEMANTIC_ERROR &&
               post == NULL);
         nl_semantic_destroy(b);

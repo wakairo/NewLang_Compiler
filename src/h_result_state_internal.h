@@ -314,6 +314,8 @@ static bool result_fragment(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->result_match_variant);
     PART(f->grant_parent);
     PART(f->branch_value_prefix);
+    PART(f->owner_exits_joined);
+    PART(f->exit_value_prefix);
     PART(f->branch_fact_prefix);
     /* The Array read's retained pre-arm world and original capture belong
      * to this same body. Authenticate their storage before following it. */

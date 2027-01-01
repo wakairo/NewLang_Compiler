@@ -34,7 +34,7 @@ NLCheckStatus nl_control_state_capture(const NLControlState *,
 /* Drop only ended iteration-local bindings/places/scopes after escape checking.
  */
 NLCheckStatus nl_control_state_project(const NLControlState *,
-                                       const NLSemanticContext *,
+                                       const NLSemanticContext *, bool roots,
                                        NLControlState **);
 /* A projected tail contained only ended places. Non-projected states provide
  * no evidence for an absent historical place. */

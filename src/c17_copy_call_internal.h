@@ -740,6 +740,36 @@ static bool copy_call_closed_owner(const NLSemanticContext *original,
     return true;
 }
 
+/* The owner product of a result, which can be a sum that carries one. */
+static NLValueId copy_call_carried_owner(const NLSemanticContext *c,
+                                         NLCheckedResult result,
+                                         size_t fields[3])
+{
+    NLSemanticValueView value;
+    if (!nl_semantic_value_view(c, result.value, &value) ||
+        value.type != result.type)
+        return 0;
+    if (nl_custody_owner_fields(c, value.type, fields))
+        return result.value;
+    return nl_custody_sum_type(c, value.type) && value.sum_payload &&
+                   nl_custody_owner_fields(
+                       c, c->values[value.sum_payload - 1].type, fields)
+               ? value.sum_payload
+               : 0;
+}
+
+static bool copy_call_same_allocation(const NLSemanticContext *a,
+                                      NLValueId left,
+                                      const NLSemanticContext *b,
+                                      NLValueId right)
+{
+    size_t x[3], y[3];
+    return nl_custody_owner_fields(a, a->values[left - 1].type, x) &&
+           nl_custody_owner_fields(b, b->values[right - 1].type, y) &&
+           a->values[left - 1].fields[x[1]] ==
+               b->values[right - 1].fields[y[1]];
+}
+
 static bool copy_call_closed_owner_exits(const NLSemanticContext *original,
                                          NLValueId id,
                                          const NLControlExits *exits)
@@ -752,22 +782,37 @@ static bool copy_call_closed_owner_exits(const NLSemanticContext *original,
             nl_control_state_context((NLControlState *)edge->state);
         if (!post)
             return false;
-        if (edge->kind == NL_EXIT_RETURN) {
-            if (post->unreached_return)
-                continue;
-            if (edge->count == 1 &&
-                nl_custody_sum_type(post, edge->values[0].type) &&
-                nl_ordinary_sum_package(post, edge->values[0].type,
-                                        edge->values[0].value) &&
-                copy_call_same_owner(
-                    original, id, post,
-                    post->values[edge->values[0].value - 1].sum_payload))
+        if (edge->kind == NL_EXIT_RETURN && post->unreached_return)
+            continue;
+        if (edge->kind != NL_EXIT_CONTINUE) {
+            size_t fields[3];
+            const NLValueId kept =
+                edge->count == 1
+                    ? copy_call_carried_owner(post, edge->values[0], fields)
+                    : 0;
+            if (kept && copy_call_same_allocation(original, id, post, kept))
                 continue;
         }
         if (!copy_call_closed_owner(original, id, post, original->value_count))
             return false;
     }
     return true;
+}
+
+/* One edge of a join: its world, the values that it shares with the others,
+ * and what it hands on. */
+typedef struct {
+    const NLSemanticContext *world;
+    size_t prefix;
+    NLCheckedResult given;
+} CopyCallEdge;
+
+static CopyCallEdge copy_call_arm_edge(const NLCheckedFragment *arm,
+                                       const NLCheckedNodeView *root)
+{
+    return (CopyCallEdge){arm->context, arm->branch_value_prefix,
+                          root->result_count == 1 ? root->results[0]
+                                                  : (NLCheckedResult){0}};
 }
 
 static bool copy_call_closed_owner_arm(const NLSemanticContext *original,
@@ -1610,9 +1655,10 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
 }
 
 /* The site owns its two post-worlds even for repeated calls to its source. */
-static bool copy_call_selected_custody(const NLCheckedFragment *,
-                                       const NLCheckedNodeView *,
-                                       const NLCheckedIfArmParts[2]);
+static bool copy_call_selected_custody(const NLSemanticContext *,
+                                       NLCheckedResult, const CopyCallEdge *,
+                                       size_t);
+static bool copy_call_custody_type(const NLSemanticContext *, NLTypeId);
 
 static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                   NLCheckedNodeId id, size_t depth)
@@ -1644,15 +1690,13 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !node->normal_frame_unchanged && nl_h_custody_copy_match_join(f, id);
     const bool optional_custody =
         node->result_count == 1 && node->normal_arms == 2 &&
-        nl_custody_sum_cases(f->context, node->results[0].value, NULL, NULL);
-    if (optional_custody && !node->normal_frame_unchanged)
-        return false;
+        copy_call_custody_type(f->context, node->type);
     plan->uses_grants = true;
     plan->uses_product |=
         nl_ordinary_copy_product_type(f->context, trial->allocation_target);
     plan->uses_usize |= trial->allocation_target == plan->usize;
     frame->arms += 2;
-    NLCheckedIfArmParts sides[2] = {{0}};
+    CopyCallEdge sides[2] = {{0}};
     size_t normal = 0;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedFragment *arm = arms[i];
@@ -1677,7 +1721,7 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
              !nl_control_exits_only_return(
                  arm->exits, frame->function->body->function_target)))
             return false;
-        sides[i] = (NLCheckedIfArmParts){.fragment = arm, .root = root};
+        sides[i] = copy_call_arm_edge(arm, root);
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
                                 .function = frame->function,
@@ -1704,90 +1748,56 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         plan->visible_count = branch.first_local;
     }
     return normal == node->normal_arms &&
-           (!optional_custody || copy_call_selected_custody(f, node, sides));
+           (!optional_custody ||
+            copy_call_selected_custody(f->context, node->results[0], sides, 2));
 }
 
-/* A call can summarize the outcomes of its normal and Return edges. Each
- * executable edge still returns the result from its own checked world. */
-static bool copy_call_custody_return_join(const NLCheckedFragment *f,
-                                          const NLCheckedNodeView *root)
+/* The result of a function can stand for the owner that any way out hands on.
+ * Each executable edge still returns the result from its own checked world.
+ * The world of the function went on from its normal edge, whose result it has
+ * as it was. */
+static bool copy_call_owner_exits(const CopyCallFrame *frame,
+                                  const NLCheckedNodeView *root)
 {
-    const NLSemanticContext *c = f->context;
-    const NLValueId result = root->results[0].value;
-    size_t owned;
-    uint64_t others;
-    if (!nl_custody_sum_cases(c, result, &owned, &others))
-        return true;
-    const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
-    if (!tail || tail->result_count != 1 || tail->type != root->type)
-        return false;
-    const NLValueId normal = tail->results[0].value;
-    /* A tail with no separate Return already has its own checked tag set. */
-    if (normal == result &&
-        (!nl_control_exits_count(f->exits) || !(others & (others - 1))))
-        return true;
-    if (!owned)
-        return false;
-    NLSemanticValueView follow;
-    if (!nl_semantic_value_view(c, normal, &follow))
-        return false;
-    size_t normal_owner, normal_other;
-    const NLSemanticValueView output = c->values[result - 1];
-    const NLTypeEntry *type = &c->types[root->type - 1];
-    const bool keeps_owner =
-        nl_custody_conditional_sum(c, normal, &normal_owner, &normal_other);
-    if (keeps_owner) {
-        if (normal_owner != owned ||
-            !copy_call_same_owner(c, follow.sum_payload, c,
-                                  output.sum_payload) ||
-            !nl_custody_same_copy_payload(
-                c, nl_sem_payload_bounds(&follow, normal_other), c,
-                nl_sem_payload_bounds(&output, normal_other),
-                type->variant_types[normal_other - 1]))
-            return false;
-    } else {
-        normal_other = follow.variant;
-        if (!copy_call_same_closed_sum(c, normal, c, normal, root->type) ||
-            !(others & nl_sem_variant_bit(normal_other)) ||
-            !nl_custody_same_copy_payload(
-                c, follow.sum_payload, c,
-                nl_sem_payload_bounds(&output, normal_other),
-                type->variant_types[normal_other - 1]))
-            return false;
+    const NLCheckedFragment *const f = frame->fragment;
+    const size_t returns = nl_control_exits_count(f->exits);
+    if (!f->owner_exits_joined) {
+        const NLCheckedNodeView *const tail =
+            root->terminates ? NULL : nl_checked_node_view(f, root->tail);
+        return root->terminates || !returns ||
+               !copy_call_custody_type(f->context, root->type) ||
+               (tail &&
+                copy_call_same_result(tail->results[0], root->results[0]));
     }
-    bool reached_owner = keeps_owner;
-    uint64_t reached = nl_sem_variant_bit(normal_other);
-    for (size_t i = 0; i < nl_control_exits_count(f->exits); ++i) {
-        const NLControlExitView *edge = nl_control_exit_view(f->exits, i);
-        if (!edge || edge->kind != NL_EXIT_RETURN ||
-            edge->target != f->function_target || edge->count != 1 ||
-            edge->values[0].type != root->type)
-            return false;
-        const NLSemanticContext *post =
-            nl_control_state_context((NLControlState *)edge->state);
-        const NLValueId id = edge->values[0].value;
-        if (!nl_ordinary_sum_package(post, root->type, id))
-            return false;
-        const NLSemanticValueView actual = post->values[id - 1];
-        if (!actual.variant)
-            return false;
-        if (actual.variant == owned) {
-            if (reached_owner || !copy_call_same_owner(post, actual.sum_payload,
-                                                       c, output.sum_payload))
-                return false;
-            reached_owner = true;
-            continue;
-        }
-        const uint64_t tag = nl_sem_variant_bit(actual.variant);
-        if (!(others & tag) ||
-            !nl_custody_same_copy_payload(
-                post, actual.sum_payload, c,
-                nl_sem_payload_bounds(&output, actual.variant),
-                type->variant_types[actual.variant - 1]))
-            return false;
-        reached |= tag;
+    CopyCallEdge *const edges = malloc((returns + 1) * sizeof(*edges));
+    if (!edges)
+        return false;
+    size_t count = 0;
+    bool known = true;
+    if (!root->terminates) {
+        const NLCheckedNodeView *const tail =
+            nl_checked_node_view(f, root->tail);
+        known = tail && tail->result_count == 1 && tail->type == root->type;
+        if (known)
+            edges[count++] = (CopyCallEdge){f->context, f->exit_value_prefix,
+                                            tail->results[0]};
     }
-    return reached_owner && reached == others;
+    for (size_t i = 0; known && i < returns; ++i) {
+        const NLControlExitView *const exit = nl_control_exit_view(f->exits, i);
+        const NLSemanticContext *const world =
+            nl_control_state_context((NLControlState *)exit->state);
+        known = exit->kind == NL_EXIT_RETURN &&
+                exit->target == f->function_target && exit->count == 1;
+        if (known && !world->unreached_return)
+            edges[count++] =
+                (CopyCallEdge){world, f->exit_value_prefix, exit->values[0]};
+    }
+    known = known && copy_call_selected_custody(
+                         f->context,
+                         root->terminates ? root->returned : root->results[0],
+                         edges, count);
+    free(edges);
+    return known;
 }
 
 static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -1802,9 +1812,8 @@ static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
         root->span.start_byte != syntax->span.start_byte ||
         root->span.end_byte != syntax->span.end_byte ||
         !copy_call_block(plan, frame, root, depth) ||
-        (!root->terminates && root->result_count == 1 &&
-         !copy_call_custody_return_join(f, root)) ||
-        frame->calls > f->body_count || frame->arms > f->arm_count ||
+        !copy_call_owner_exits(frame, root) || frame->calls > f->body_count ||
+        frame->arms > f->arm_count ||
         frame->next_exit != nl_control_exits_count(f->exits) ||
         frame->loop_returns != nl_control_exits_count(f->loop_returns) ||
         (frame->next_exit &&
@@ -2155,36 +2164,6 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     return true;
 }
 
-/* The owner product of a result, which can be a sum that carries one. */
-static NLValueId copy_call_carried_owner(const NLSemanticContext *c,
-                                         NLCheckedResult result,
-                                         size_t fields[3])
-{
-    NLSemanticValueView value;
-    if (!nl_semantic_value_view(c, result.value, &value) ||
-        value.type != result.type)
-        return 0;
-    if (nl_custody_owner_fields(c, value.type, fields))
-        return result.value;
-    return nl_custody_sum_type(c, value.type) && value.sum_payload &&
-                   nl_custody_owner_fields(
-                       c, c->values[value.sum_payload - 1].type, fields)
-               ? value.sum_payload
-               : 0;
-}
-
-static bool copy_call_same_allocation(const NLSemanticContext *a,
-                                      NLValueId left,
-                                      const NLSemanticContext *b,
-                                      NLValueId right)
-{
-    size_t x[3], y[3];
-    return nl_custody_owner_fields(a, a->values[left - 1].type, x) &&
-           nl_custody_owner_fields(b, b->values[right - 1].type, y) &&
-           a->values[left - 1].fields[x[1]] ==
-               b->values[right - 1].fields[y[1]];
-}
-
 /* This arm of a match hands on the owner that the match took apart, which it
  * can have changed, or the owner has ended there. */
 static bool copy_call_kept_or_closed(const NLSemanticContext *c, NLValueId id,
@@ -2196,53 +2175,58 @@ static bool copy_call_kept_or_closed(const NLSemanticContext *c, NLValueId id,
         !root->terminates && root->result_count == 1
             ? copy_call_carried_owner(arm->context, root->results[0], fields)
             : 0;
-    return (kept && copy_call_same_allocation(c, id, arm->context, kept)) ||
+    return root->terminates ||
+           (kept && copy_call_same_allocation(c, id, arm->context, kept)) ||
            copy_call_closed_owner(c, id, arm->context, c->value_count);
+}
+
+static bool copy_call_custody_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_custody_sum_type(c, type) || nl_custody_owner_type(c, type);
 }
 
 /* Each arm hands on a whole owner or none under the tags of the result, and
  * an owner from before the arms has ended in the other arm or is handed on
  * there too. The result is the owner that every arm with one hands on, or it
  * has an identity that no arm issued. */
-static bool copy_call_selected_custody(const NLCheckedFragment *f,
-                                       const NLCheckedNodeView *choice,
-                                       const NLCheckedIfArmParts arms[2])
+static bool copy_call_selected_custody(const NLSemanticContext *c,
+                                       NLCheckedResult chosen,
+                                       const CopyCallEdge *edges, size_t count)
 {
-    const NLSemanticContext *const c = f->context;
     size_t fields[3];
-    const NLValueId result =
-        copy_call_carried_owner(c, choice->results[0], fields);
-    if (!result || choice->tail || choice->normal_arms != 2 ||
-        choice->terminates || c->definition_owner_values)
+    const NLValueId result = copy_call_carried_owner(c, chosen, fields);
+    if (c->definition_owner_values ||
+        (!result && nl_custody_owner_type(c, chosen.type)))
         return false;
-    const NLSemanticValueView outcome = c->values[choice->results[0].value - 1],
-                              selected = c->values[result - 1];
+    const NLSemanticValueView
+        outcome = c->values[chosen.value - 1],
+        selected = c->values[(result ? result : chosen.value) - 1];
     size_t supplied = 0, same = 0;
+    /* Above its prefix an edge numbers its values on its own, so the same
+     * numbers there do not tell the same owner. */
     bool issued = true;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedIfArmParts *const edge = &arms[i];
-        const NLSemanticContext *const post = edge->fragment->context;
-        const size_t prefix = edge->fragment->branch_value_prefix;
-        const NLCheckedResult given = edge->root->results[0];
+    for (size_t i = 0; i < count; ++i) {
+        const NLSemanticContext *const post = edges[i].world;
+        const size_t prefix = edges[i].prefix;
+        const NLCheckedResult given = edges[i].given;
         size_t roles[3];
-        if (edge->root->terminates || edge->root->result_count != 1 ||
-            given.type != choice->type)
+        if (!given.value || given.type != chosen.type)
             return false;
-        issued &= selected.fields[fields[1]] > prefix &&
+        issued &= result && selected.fields[fields[1]] > prefix &&
                   selected.fields[fields[2]] > prefix;
         const NLValueId payload = copy_call_carried_owner(post, given, roles);
         if (payload != given.value) {
             size_t variant = 0;
             uint64_t tags = 0;
             if (!nl_custody_sum_cases(post, given.value, &variant, &tags)) {
-                if (!nl_ordinary_sum_package(post, choice->type, given.value))
+                if (!nl_ordinary_sum_package(post, chosen.type, given.value))
                     return false;
                 variant = post->values[given.value - 1].variant;
             }
             if (variant)
                 tags |= nl_sem_variant_bit(variant);
             for (size_t tag = 1;
-                 tag <= c->types[choice->type - 1].view.variant_count; ++tag)
+                 tag <= c->types[chosen.type - 1].view.variant_count; ++tag)
                 if ((tags & nl_sem_variant_bit(tag)) &&
                     (outcome.variant ? outcome.variant != tag
                                      : nl_sem_absent_variant(&outcome, tag)))
@@ -2251,27 +2235,31 @@ static bool copy_call_selected_custody(const NLCheckedFragment *f,
                 if (variant &&
                     !nl_custody_copy_payload(
                         post,
-                        c->types[choice->type - 1].variant_types[variant - 1],
+                        c->types[chosen.type - 1].variant_types[variant - 1],
                         post->values[given.value - 1].sum_payload))
                     return false;
                 continue;
             }
         }
-        if (post->values[payload - 1].type != selected.type)
+        if (!result || post->values[payload - 1].type != selected.type)
             return false;
         ++supplied;
-        same += copy_call_same_owner(post, payload, c, result);
-        const NLCheckedIfArmParts *const other = &arms[1 - i];
-        const NLValueId peer = copy_call_carried_owner(
-            other->fragment->context, other->root->results[0], roles);
-        if (post->values[payload - 1].fields[roles[1]] <= prefix &&
-            !(peer && copy_call_same_allocation(
-                          post, payload, other->fragment->context, peer)) &&
-            !copy_call_closed_owner(post, payload, other->fragment->context,
-                                    prefix))
-            return false;
+        const bool shared =
+            post->values[payload - 1].fields[roles[1]] <= prefix;
+        const bool kept = copy_call_same_owner(post, payload, c, result);
+        same += kept;
+        issued &= !(kept && shared);
+        for (size_t j = 0; shared && j < count; ++j) {
+            const NLSemanticContext *const other = edges[j].world;
+            const NLValueId peer =
+                copy_call_carried_owner(other, edges[j].given, roles);
+            if (!(peer &&
+                  copy_call_same_allocation(post, payload, other, peer)) &&
+                !copy_call_closed_owner(post, payload, other, prefix))
+                return false;
+        }
     }
-    return supplied && (same == supplied || (!same && issued));
+    return result ? supplied && (same == supplied || issued) : !supplied;
 }
 
 /* Check the actual forked arms. The normal result and the enclosing
@@ -2290,7 +2278,14 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
     size_t fields[3];
     if (!choice->tail && choice->result_count == 1 &&
         copy_call_carried_owner(f->context, choice->results[0], fields) &&
-        !copy_call_selected_custody(f, parts.choice, parts.arms))
+        (choice->terminates ||
+         !copy_call_selected_custody(
+             f->context, choice->results[0],
+             (CopyCallEdge[]){
+                 copy_call_arm_edge(parts.arms[0].fragment, parts.arms[0].root),
+                 copy_call_arm_edge(parts.arms[1].fragment,
+                                    parts.arms[1].root)},
+             2)))
         return false;
     if (choice->name.start_byte != choice->name.end_byte) {
         NLCheckedNodeId right;
@@ -2547,10 +2542,9 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !match->terminates && !match->normal_frame_unchanged;
     const bool joined_change =
         changed_normal && nl_h_custody_copy_match_join(f, id);
-    size_t owner[3];
-    const bool custody_result =
-        changed_normal && match->normal_arms != 1 && match->result_count == 1 &&
-        copy_call_carried_owner(f->context, match->results[0], owner);
+    const bool custody_result = changed_normal && !match->tail &&
+                                match->result_count == 1 &&
+                                copy_call_custody_type(f->context, match->type);
     bool owned_replay = false;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
@@ -2610,12 +2604,11 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const uint64_t possible = owned ? empty | nl_sem_variant_bit(owned) : empty;
     for (size_t tag = 1; tag <= sum->view.variant_count; ++tag)
         entered += (possible & nl_sem_variant_bit(tag)) != 0;
-    if ((custody_result && (!optional_custody || entered != 2)) ||
-        (optional_custody &&
-         (match->item_count != entered ||
-          (!match->terminates && !joined_change && !custody_result &&
-           (owned || !match->normal_frame_unchanged)) ||
-          f->context->definition_owner_values)))
+    if (optional_custody &&
+        (match->item_count != entered ||
+         (!match->terminates && !joined_change && !custody_result &&
+          (owned || !match->normal_frame_unchanged)) ||
+         f->context->definition_owner_values))
         return false;
     if (optional_custody && match->item_count != sum->view.variant_count &&
         (!held_formal || (possible & ~terminal->body->custody_cases)))
@@ -2634,7 +2627,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
     }
     bool seen[NL_SEMANTIC_MAX_VARIANTS] = {false};
-    NLCheckedIfArmParts sides[2] = {{0}};
+    CopyCallEdge sides[NL_SEMANTIC_MAX_VARIANTS] = {{0}};
     size_t normal = 0;
     frame->arms += match->item_count;
     for (size_t i = 0; i < match->item_count; ++i) {
@@ -2666,14 +2659,6 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                                    value.sum_payload, arm,
                                                    root->terminates)))
                 return false;
-            if (joined_change && !custody_result && !root->terminates &&
-                match->result_count == 1 &&
-                nl_custody_sum_type(f->context, match->type) &&
-                (root->result_count != 1 ||
-                 !copy_call_same_closed_sum(
-                     f->context, match->results[0].value, arm->context,
-                     root->results[0].value, match->type)))
-                return false;
             if (root->variant != owned && root->symbol &&
                 !nl_custody_same_copy_payload(
                     f->context, nl_sem_payload_bounds(&value, root->variant),
@@ -2696,9 +2681,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             (!root->terminates && (root->type != match->type ||
                                    root->result_count != match->result_count)))
             return false;
-        if (normal < 2 && !root->terminates)
-            sides[normal] =
-                (NLCheckedIfArmParts){.fragment = arm, .root = root};
+        if (!root->terminates)
+            sides[normal] = copy_call_arm_edge(arm, root);
         normal += !root->terminates;
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
@@ -2768,7 +2752,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     return match->normal_arms == normal && match->terminates == (normal == 0) &&
            (!custody_result ||
-            (normal == 2 && copy_call_selected_custody(f, match, sides)));
+            copy_call_selected_custody(f->context, match->results[0], sides,
+                                       normal));
 }
 
 static bool copy_call_integer_binary(CopyCallPlan *, CopyCallFrame *,

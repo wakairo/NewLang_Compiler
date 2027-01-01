@@ -185,7 +185,7 @@ NLCheckStatus nl_control_state_capture(const NLControlState *entry,
     return NL_CHECK_OK;
 }
 NLCheckStatus nl_control_state_project(const NLControlState *entry,
-                                       const NLSemanticContext *c,
+                                       const NLSemanticContext *c, bool roots,
                                        NLControlState **out)
 {
     if (entry == NULL || c == NULL || out == NULL || *out != NULL)
@@ -204,7 +204,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     /* A changed outer sum installs its payload in a new place. That place
      * belongs to the sum and not to the scope that ends here. A payload
-     * that depends on a place could depend on that scope. */
+     * that depends on a place could depend on that scope. An allocated root
+     * belongs to its owner, which the edge can hand on. */
     size_t places = a->place_count;
     for (size_t i = a->place_count; i < c->place_count; ++i) {
         if (!c->places[i].live)
@@ -212,6 +213,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
         NLPlaceId holder = i + 1;
         while (holder > a->place_count) {
             const NLSemanticPlaceView p = c->places[holder - 1];
+            if (roots && p.independent_root && p.placement.region)
+                break;
             holder = p.parent_sum ? p.parent_sum : p.parent_aggregate;
         }
         const NLValueId value = c->places[i].current_value;
@@ -236,6 +239,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
      * later place can get the same ID. */
     for (size_t i = 0; i < b->value_count; ++i)
         if (b->values[i].reference.place > a->place_count &&
+            !(b->values[i].reference.place <= places &&
+              b->places[b->values[i].reference.place - 1].live) &&
             nl_root_pointer_type(b, b->values[i].type))
             b->values[i].reference = (NLReferenceFacts){0};
     return NL_CHECK_OK;

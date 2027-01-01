@@ -120,6 +120,8 @@ RUNS = {
                       " let f = erase_slot<Node>(q); deallocate(allocation, f);"),
     "an arm writes the owner's node": lease(
         f"let m = {same('set(l, u8(9))', 'l')}; let w = {same('u8(9)', 'u8(7)')}; end(m, w);", SET),
+    "one of two owners, which its arm writes": two(
+        "end(k, u8(8)); set(l, u8(7))", "end(l, u8(7)); k", SET),
 }
 STOPS = {
     "the old name after": ("P3-USE-AFTER-CONSUME", lease(f"let m = {same('l')}; end(l, u8(7));")),
@@ -139,8 +141,6 @@ STOPS = {
     "two owners": ("P6-AVAILABILITY-JOIN", node(
         f"let other = lifetime_domain(); let d = {same('life', 'other')}; {finish('d')}")),
     "one of two owners and nobody releases the other": ("P6-AVAILABILITY-JOIN", two("end(k, u8(8)); l", "k")),
-    "one of two owners, which its arm writes": ("OWNER-SELECT-DEFERRED", two(
-        "end(k, u8(8)); set(l, u8(7))", "end(l, u8(7)); k", SET)),
     "one of two owners after its release": ("P3-USE-AFTER-CONSUME", two("end(l, u8(7)); l", "end(l, u8(7)); k")),
     "a domain with a live node": ("P3-GOVERNED-ROOTS-LIVE", node(
         f"let d = {same('life')}; finalize_domain(d); deallocate(allocation, raw);")),

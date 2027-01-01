@@ -440,6 +440,10 @@ struct NLCheckedFragment {
     size_t arm_count;
     NLValueFactId branch_fact_prefix; /* original current-value facts */
     size_t branch_value_prefix; /* proven original IDs for IF exit rebasing */
+    /* The result of this function stands for the owner that any way out hands
+     * on. The values up to the prefix are from before the call. */
+    bool owner_exits_joined;
+    size_t exit_value_prefix;
     /* The caller of this body shares its values. Later IDs belong to the
      * body. This names where a value was issued and borrows no path fact. */
     const struct NLCheckedFragment *value_caller;
@@ -735,6 +739,7 @@ NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_model_definition_storage(NLSemanticContext *, NLValueId,
                                               size_t size, size_t alignment);
 void nl_raw_restore_root(NLSemanticContext *, NLSemanticContext *, NLPlaceId);
+void nl_raw_return_to_entry(NLSemanticContext *, NLSemanticContext *entry);
 void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);

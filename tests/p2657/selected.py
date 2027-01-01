@@ -96,14 +96,13 @@ HAND = (
         "let o = close(k); " + INDEX + "usize(o))) }"), "SPAN-ELEMENT-BOUNDS"),
     ("another member from one arm", two(
         PICK + OPEN + "let o = " + SHUT + "; " + INDEX + "usize(kt))) }"), "SPAN-ELEMENT-BOUNDS"),
-    # Section 18.1e defers a selection of an owner that the arm made or changed.
+    # Section 18.1e: an arm can also hand on an owner that it rebuilt or made.
     ("rebuilt in the arm", two(
         "let k = if (p == u8(1)) { let x = shut(b); let Claim { root: kr, room: ko, rule: kd, tag: kt } = a; "
         "Claim { root: kr, room: ko, rule: kd, tag: u8(9) } } else { let x = shut(a); b }; shut(k)"),
-     "OWNER-SELECT-DEFERRED"),
+     None),
     ("made in the arm",
-     "let a = open(u8(5)); let k = if (p < u8(3)) { a } else { let x = close(a); open(u8(6)) }; close(k)",
-     "OWNER-SELECT-DEFERRED"),
+     "let a = open(u8(5)); let k = if (p < u8(3)) { a } else { let x = close(a); open(u8(6)) }; close(k)", None),
 )
 
 
@@ -151,9 +150,6 @@ PLACES = (
      "initialize(place, Letter { seal: u8(2), mark: u8(1) }, s) }; "
      "let z = Claim { root: r, room: o, rule: d, tag: u8(1) }; " + BOTH + " }, } }", "close(step(p))"),
 )
-# A match refuses these today where its arm hands them straight on.
-REFUSED_IN_MATCH = ("a new slot", "a new Domain")
-MATCHES = ("in a function", "in place", "on a result")
 # The definition uses the members of its formal as one owner. Every call has to give one.
 CROSSED = ("fn step(z: Claim, p: u8) -> Cabinet { " + PICKED % PASSES["a new slot"] + " }",
            "let Claim { root: ar, room: ao, rule: ad, tag: at } = a0; "
@@ -203,10 +199,10 @@ MORE = (
     ("no owner from a match that ends one", TWO + "sum Box { Gone(u8), Kept(Claim), Lost }\n", "fn end(b: Box) -> u8 { "
      "match b { Gone(v) => { v }, Kept(z) => { shut(z) }, Lost => { u8(0) }, } }",
      "let k = match open(u8(2)) { Vacant => { Box::Gone(u8(1)) }, Sealed(y) => { let w = shut(y); Box::Gone(u8(2)) }, }; "
-     "end(k)", "CUSTODY-MATCH-CONTINUATION"),
+     "end(k)", None),
     ("one arm ends what it carries", TWO, "", ROUND % (
         "a", "if (p == u8(1)) { l } else { let x = close(l); l }"), "P3-USE-AFTER-CONSUME"),
-    ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "CUSTODY-MATCH-CONTINUATION"),
+    ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "P6-AVAILABILITY-JOIN"),
     ("another owner for one that stays", TWO, "", OTHER % ("let y = shut(b);", ""), "P5-SCOPE-OBLIGATION"),
 )
 
@@ -215,8 +211,6 @@ def one_owner():
     """(name, program without main, code) for each way through and each place."""
     for passed, body in PASSES.items():
         for place, step, text in PLACES:
-            if passed in REFUSED_IN_MATCH and place in MATCHES:
-                continue
             step, text = (step.replace("%s", body), text.replace("%s", body))
             yield f"{passed} {place}", f"{step}\nfn f(p: u8, q: u8) -> u8 {{ {text} }}", None
     for name, given, code in (("whole", ("ao", "ad", "bo", "bd"), None),
