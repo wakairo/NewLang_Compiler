@@ -2697,12 +2697,15 @@ NLScalarBounds nl_integer_join_bounds(const NLIntegerType *type,
                                       NLSemanticValueView a,
                                       NLSemanticValueView b)
 {
-    if (!a.scalar_bounds.present || !b.scalar_bounds.present)
-        return (NLScalarBounds){0};
     if (nl_integer_unentered(a))
         return b.scalar_bounds;
     if (nl_integer_unentered(b))
         return a.scalar_bounds;
+    const uint32_t from = a.scalar_bounds.from && b.scalar_bounds.from
+                              ? a.scalar_bounds.from | b.scalar_bounds.from
+                              : 0;
+    if (!a.scalar_bounds.present || !b.scalar_bounds.present)
+        return (NLScalarBounds){.from = from};
     const NLIntegerRange hull = nl_integer_range_hull(
         (NLIntegerRange){a.scalar_bounds.lower, a.scalar_bounds.upper},
         (NLIntegerRange){b.scalar_bounds.lower, b.scalar_bounds.upper});
@@ -2713,6 +2716,7 @@ NLScalarBounds nl_integer_join_bounds(const NLIntegerType *type,
                          nl_integer_carried_exclusion(type, b, 0),
         .excludes_ones = nl_integer_carried_exclusion(type, a, ones) &&
                          nl_integer_carried_exclusion(type, b, ones),
+        .from = from,
         .lower = hull.lower,
         .upper = hull.upper};
 }

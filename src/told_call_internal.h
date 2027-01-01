@@ -194,29 +194,62 @@ static bool told_effects(Check *check, size_t function, const NLValueId *values,
     return ok;
 }
 
-/* The ranges of the numbers in a result. What is known of a sum is not used. */
-static void told_ranges(const Check *check, size_t function, NLValueId result)
+/* An integer that is a Copy of one of these has what holds of all of them,
+ * as at a join of arms that give them. */
+static void told_origins(const NLSemanticContext *c, NLValueId id,
+                         const ArgumentInteger *origins, size_t count,
+                         uint32_t from)
+{
+    if (!id || !from)
+        return;
+    NLSemanticValueView *const v = &c->values[id - 1];
+    NLSemanticValueView joined = {0};
+    for (size_t i = 0; i < SUMMARY_ORIGINS; ++i) {
+        if (!(from >> i & 1))
+            continue;
+        if (i >= count || !origins[i].value)
+            return;
+        const NLSemanticValueView *const o = &c->values[origins[i].value - 1];
+        if (o->type != v->type)
+            return;
+        if (!joined.type)
+            joined = *o;
+        else
+            joined.scalar_bounds = nl_integer_join_bounds(
+                nl_integer_kind(c->types[v->type - 1].view.kind), joined, *o);
+    }
+    v->scalar_bounds = joined.scalar_bounds;
+}
+
+/* The ranges of the numbers in a result. Which variant a sum has is not used.
+ */
+static void told_ranges(Check *check, size_t function, const NLValueId *values,
+                        NLValueId result, NLSourceSpan span)
 {
     const NLSemanticContext *const c = check->context;
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count =
+        argument_integers(c, &c->functions[function - 1], values, origins);
     const Relations *const known =
         &summary_of(c->summaries, function)->relations;
     for (size_t i = 0; i < known->count; ++i) {
         const Relation *const r = &known->parts[i];
-        NLValueId id = result;
-        for (size_t k = 0; id && k < r->path.depth; ++k) {
-            const NLSemanticValueView *const v = &c->values[id - 1];
-            id = c->types[v->type - 1].view.kind != NL_TYPE_SUM &&
-                         r->path.steps[k] < v->field_count
-                     ? v->fields[r->path.steps[k]]
-                     : 0;
-        }
-        if (!id || !r->ranged)
+        const NLValueId id = r->from || r->length_from || r->ranged
+                                 ? symbolic_part(check, result, &r->path, span)
+                                 : 0;
+        if (!id)
             continue;
         NLSemanticValueView *const v = &c->values[id - 1];
+        told_origins(c, id, origins, count, r->from);
+        told_origins(c, v->length_value, origins, count, r->length_from);
+        if (!r->ranged)
+            continue;
         if (nl_integer_kind(c->types[v->type - 1].view.kind)) {
-            v->scalar_bounds = (NLScalarBounds){.present = true,
-                                                .lower = r->range.lower,
-                                                .upper = r->range.upper};
+            /* Nothing gets to a call whose arguments contradict the range. */
+            const NLIntegerRange range = nl_integer_carried_range(*v, r->range);
+            v->scalar_bounds.present = true;
+            v->scalar_bounds.lower = range.lower;
+            v->scalar_bounds.upper = range.upper;
         } else if (r->range.lower == r->range.upper) {
             v->scalar_known = true;
             v->scalar_value = r->range.lower;

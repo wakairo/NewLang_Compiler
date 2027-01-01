@@ -2777,7 +2777,9 @@ static void share_facts(NLSemanticValueView *value,
     if (!other.present || other.unentered || bounds->unentered)
         return;
     if (!bounds->present) {
+        const uint32_t from = bounds->from;
         *bounds = other;
+        bounds->from = from ? from : other.from;
     } else {
         bounds->lower =
             bounds->lower > other.lower ? bounds->lower : other.lower;
@@ -4492,7 +4494,8 @@ static bool affine_sum_relay_signature(const NLSemanticContext *c,
 
 static NLFunctionBody *told_body(const NLSemanticContext *, size_t);
 static bool told_effects(Check *, size_t, const NLValueId *, NLSourceSpan);
-static void told_ranges(const Check *, size_t, NLValueId);
+static void told_ranges(Check *, size_t, const NLValueId *, NLValueId,
+                        NLSourceSpan);
 
 /* The expression that enters the program always opens the body. */
 static NLFunctionEntry called_function(const Check *check, size_t function_id)
@@ -7637,7 +7640,7 @@ static NLCheckedNodeId foreign_call(Check *check, const NLSyntaxView *s)
         if (!result)
             return 0;
         if (told)
-            told_ranges(check, function, result);
+            told_ranges(check, function, values, result, s->span);
         node.result_count = 1;
         node.results[0] = (NLCheckedResult){type, result};
     }
@@ -7995,6 +7998,7 @@ static bool retain_integer_proof(Check *check, NLCheckedNodeId id)
                                         .excludes_zero = zero,
                                         .excludes_ones = ones,
                                         .unentered = unentered,
+                                        .from = v->scalar_bounds.from,
                                         .lower = range.lower,
                                         .upper = range.upper};
     return true;
@@ -10886,6 +10890,8 @@ static size_t answer_part(CallAnswer *a, const NLSemanticContext *c,
                  first = a->member_count;
     a->parts[part - 1] =
         (AnswerPart){.view = v, .first = first, .bounds = bounds};
+    /* The next call can have other arguments. */
+    a->parts[part - 1].view.scalar_bounds.from = 0;
     for (size_t i = 0; i < v.field_count + 1 + bounds; ++i) {
         if (!grow(&a->members, &a->member_count, sizeof(*a->members),
                   a->out_of_memory))
@@ -12617,7 +12623,7 @@ static bool has_integer_bounds(const NLSemanticContext *c, NLValueId id)
 {
     const NLSemanticValueView *value = &c->values[id - 1];
     bool found =
-        value->scalar_bounds.present ||
+        value->scalar_bounds.present || value->scalar_bounds.from ||
         (nl_heap_array_type(c, value->type) && value->length_value &&
          has_integer_bounds(c, value->length_value)) ||
         (value->sum_payload && has_integer_bounds(c, value->sum_payload));
@@ -17696,6 +17702,7 @@ static void settle_package(NLSemanticContext *c, NLValueId id,
         previous ? &last->values[previous - 1] : NULL;
     value->scalar_known = false;
     value->scalar_value = 0;
+    value->scalar_bounds.from = 0; /* an iteration can have another one */
     const NLIntegerType *type = checked_integer(c, value->type);
     if (type && value->scalar_bounds.present) {
         NLScalarBounds *const bounds = &value->scalar_bounds;
@@ -24683,7 +24690,9 @@ static bool check_definition_path(Check *registration, size_t function_id,
                             .proof_limit = proofs_left(registration->proofs),
                             .proof_room = registration->proof_room};
     definition.origin_root = definition.artifact;
-    summary_begin(&definition, function_id, values, place_floor, &draft);
+    summary_begin(&definition, function_id, values, place_floor, span, &draft);
+    if (definition.status != NL_CHECK_OK)
+        goto failure;
     if (!host(&definition, nl_h_custody_attach(NULL, definition.artifact),
               span))
         goto failure;
