@@ -38,6 +38,7 @@ typedef struct LoopControl {
     NLControlTarget *target;
     NLControlState *entry;
     NLLoopHeader *header;
+    bool returns;            /* its result is that of the function */
     bool unrepeated;         /* no header: a second iteration has no rule yet */
     uint32_t rebuilt_owners; /* slots whose owner wrappers were rebuilt */
     /* Slots in which a Continue hands on another owner than its iteration
@@ -3810,7 +3811,7 @@ static bool cycle_arguments_covered(Check *, NLSourceSpan,
 static bool foreign_arguments_apart(Check *, NLCheckedNodeId,
                                     const NLFunctionEntry *,
                                     const NLCheckedNodeId *);
-static void summary_exit(Check *, NLCheckedNodeId, bool ends);
+static void summary_exit(Check *, NLCheckedNodeId, bool ends, bool breaks);
 static bool names_foreign(const NLSemanticContext *, NLTypeId);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
@@ -9370,7 +9371,7 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
              "return expression must exactly match the function result");
         return 0;
     }
-    summary_exit(check, expression_id, false);
+    summary_exit(check, expression_id, false, false);
     if (check->capture_copy_body &&
         !host(check,
               nl_copy_body_exit(check->artifact, check->context,
@@ -9785,7 +9786,7 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                sizeof(result.results));
     }
     if (!check->terminated && syntax == check->function_block)
-        summary_exit(check, id, true);
+        summary_exit(check, id, true, false);
     if (!check->terminated && check->capture_copy_body &&
         check->artifact->body_owner != NULL &&
         syntax == nl_syntax_node_view(nl_syntax_tree_root(
@@ -16325,6 +16326,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         if (continuing)
             operand = nl_syntax_next_argument(operand);
     }
+    if (!continuing && loop->returns)
+        summary_exit(check, first, false, true);
     const NLSemanticContext *entry = nl_control_state_context(loop->entry);
     if (continuing)
         for (size_t i = 0; i < loop->bindings; ++i)
@@ -18585,6 +18588,15 @@ cleanup:
     return done;
 }
 
+/* Whether the loop is the last thing that the function does. */
+static bool loop_returns(const Check *check, const NLSyntaxView *loop)
+{
+    const NLSyntaxView *at = check->function_block;
+    while (at && at->kind == NL_SYNTAX_BLOCK && at->data.block.tail)
+        at = nl_syntax_node_view(at->data.block.tail);
+    return at == loop;
+}
+
 static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
 {
     LoopRoutes *const routes = check->loop_routes;
@@ -18747,6 +18759,7 @@ check_body:
     Check body = *check;
     body.context = (NLSemanticContext *)body_artifact->context;
     body.artifact = body_artifact;
+    loop.returns = loop_returns(check, syntax);
     body.loop = &loop;
     body.iterating = true;
     body.normal_integer_guard = NULL; /* a body never completes normally */

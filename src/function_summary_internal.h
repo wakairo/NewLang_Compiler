@@ -26,6 +26,9 @@ typedef struct {
     size_t same; /* the one-based parameter that it is a Copy of, or zero */
     /* The parameters that it is not above, and not below: one bit for each. */
     uint32_t at_most, at_least;
+    /* The spans among the parameters that it is not longer than, and those that
+     * it is an index of. */
+    uint32_t in_length, below_length;
     /* The integers of the arguments that it is a Copy of one of, or none if
      * that is not known, and the same for the length of a heap array. */
     uint32_t from, length_from;
@@ -96,6 +99,9 @@ typedef struct {
     /* What holds of the result at every exit so far. */
     Relations exits;
     bool leaves;
+    /* What holds at every Break out of the loop that is the whole result. */
+    Relations breaks;
+    bool breaks_out;
 } SummaryDraft;
 
 struct NLSummaries {
@@ -422,7 +428,7 @@ static void call_effects_again(Check *caller, const NLFunctionEntry *f,
  * or length can still check the actual body. */
 static bool summarized_value_type(const NLSemanticContext *c, NLTypeId type)
 {
-    if (lent_data(c, type, 0))
+    if (lent_data(c, type, 0) || c->types[type - 1].view.kind == NL_TYPE_BYTE)
         return true;
     if (!nl_ordinary_sum_type(c, type))
         return false;
@@ -480,7 +486,8 @@ static const char *summary_unused(const NLSemanticContext *c,
 static bool relation_told(const Relation *r)
 {
     return r->ranged || r->same || r->variant || r->absent || r->at_most ||
-           r->at_least || r->from || r->length_from;
+           r->at_least || r->in_length || r->below_length || r->from ||
+           r->length_from;
 }
 
 /* Lists what is known of the parts of a result. */
@@ -591,6 +598,8 @@ static Relation relation_meet(Relation r, const Relation *o)
         r.length_from && o->length_from ? r.length_from | o->length_from : 0;
     r.at_most &= o->at_most;
     r.at_least &= o->at_least;
+    r.in_length &= o->in_length;
+    r.below_length &= o->below_length;
     r.absent = variants_absent(r.variant, r.absent) &
                variants_absent(o->variant, o->absent);
     r.variant = r.variant == o->variant ? r.variant : 0;
@@ -775,6 +784,7 @@ static void summary_end(const NLSemanticContext *c, SummaryDraft *draft)
         c->summaries->draft = NULL;
     free(draft->lent.places);
     free(draft->exits.parts);
+    free(draft->breaks.parts);
 }
 
 /* Whether the first of two unsigned numbers is not above the second. */
@@ -802,6 +812,19 @@ static bool number_at_most(const Check *check, NLCheckedNodeId low,
     const bool holds = integer_precondition_on_path(
         &probe, type, NL_INTEGER_SUB, told, high, low, a, b, NULL);
     c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
+    return holds;
+}
+
+/* Whether a number is not above the length of a span, or is below it. */
+static bool number_in_length(const Check *check, NLCheckedNodeId number,
+                             NLCheckedNodeId span, bool below, bool ends)
+{
+    Check probe = *check;
+    probe.reads_only = !ends;
+    bool holds = false;
+    if (!nl_integer_in_length(probe.artifact, probe.context, number, span,
+                              below, ends, checked_path(&probe), &holds))
+        check->context->summaries->failed = true;
     return holds;
 }
 
@@ -834,12 +857,24 @@ static void number_order(const Check *check, SummaryDraft *draft,
     first->proof_room = &draft->room;
     for (size_t i = 0; i < f->count && i < 32 && draft->room; ++i) {
         operand.results[0].value = draft->values[i];
-        if (!draft->values[i] || f->parameters[i] != number.type)
+        operand.type = operand.results[0].type = f->parameters[i];
+        const bool span =
+            check->context->types[f->parameters[i] - 1].view.kind ==
+                NL_TYPE_SPAN &&
+            check->context->types[number.type - 1].view.kind == NL_TYPE_USIZE;
+        if (!draft->values[i] || !(span || f->parameters[i] == number.type))
             continue;
         status = nl_checked_add(check->artifact, operand, &other);
         *failed |= status == NL_CHECK_OUT_OF_MEMORY;
         if (status != NL_CHECK_OK)
             break;
+        if (span) {
+            const bool in = number_in_length(check, id, other, false, ends);
+            out->in_length |= (uint32_t)in << i;
+            if (in && number_in_length(check, id, other, true, ends))
+                out->below_length |= UINT32_C(1) << i;
+            continue;
+        }
         const bool same = nl_integer_same_copy(check->artifact, check->context,
                                                number.value, draft->values[i]);
         if (same || number_at_most(check, id, other, ends))
@@ -853,9 +888,77 @@ static void number_order(const Check *check, SummaryDraft *draft,
     nl_checked_drop(check->artifact, count);
 }
 
+/* The order of each number in a result, as far as one is there. */
+static void parts_order(const Check *check, SummaryDraft *draft, NLValueId id,
+                        bool ends, EffectPath *path, Relations *out)
+{
+    const NLSemanticContext *const c = check->context;
+    bool *const failed = &c->summaries->failed;
+    if (!id || nl_integer_unentered(c->values[id - 1]))
+        return;
+    const NLSemanticValueView v = c->values[id - 1];
+    const NLSemanticTypeKind kind = c->types[v.type - 1].view.kind;
+    if (nl_integer_kind(kind)) {
+        Relation found = {.path = *path};
+        number_order(check, draft, (NLCheckedResult){v.type, id}, ends, &found);
+        if (!relation_told(&found))
+            return;
+        Relation *known = (Relation *)relation_at(out, path);
+        if (!known) {
+            if (!grow(&out->parts, &out->count, sizeof(found), failed))
+                return;
+            known = &out->parts[out->count - 1];
+            *known = (Relation){.path = *path};
+        }
+        known->at_most = found.at_most;
+        known->at_least = found.at_least;
+        known->in_length = found.in_length;
+        known->below_length = found.below_length;
+        return;
+    }
+    const bool sum = kind == NL_TYPE_SUM;
+    if (path->depth || (!sum && !v.field_count))
+        return;
+    const size_t parts =
+        sum ? c->types[v.type - 1].view.variant_count : v.field_count;
+    for (size_t i = 0; i < parts; ++i) {
+        path->steps[path->depth++] = i;
+        parts_order(check, draft,
+                    !sum        ? v.fields[i]
+                    : v.variant ? (v.variant == i + 1 ? v.sum_payload : 0)
+                                : nl_sem_payload_bounds(&v, i + 1),
+                    ends, path, out);
+        --path->depth;
+    }
+}
+
+/* Two ways to look at one result: what either of them tells holds. */
+static void relations_also(Relations *known, const Relations *more,
+                           bool *failed)
+{
+    for (size_t i = 0; i < more->count; ++i) {
+        const Relation *const at = &more->parts[i];
+        Relation *r = (Relation *)relation_at(known, &at->path);
+        if (!r && grow(&known->parts, &known->count, sizeof(*r), failed)) {
+            r = &known->parts[known->count - 1];
+            *r = (Relation){.path = at->path};
+        }
+        if (!r)
+            continue;
+        r->same = r->same ? r->same : at->same;
+        r->at_most |= at->at_most;
+        r->at_least |= at->at_least;
+        r->in_length |= at->in_length;
+        r->below_length |= at->below_length;
+        if (!relation_told(r)) /* it is the last one */
+            --known->count;
+    }
+}
+
 /* Every Return and the end of the body tell what they give back. The order of
  * two numbers can be known at an exit and not at the join behind it. */
-static void summary_exit(Check *check, NLCheckedNodeId expression, bool ends)
+static void summary_exit(Check *check, NLCheckedNodeId expression, bool ends,
+                         bool breaks)
 {
     const NLSemanticContext *const c = check->context;
     SummaryDraft *const draft =
@@ -885,27 +988,19 @@ static void summary_exit(Check *check, NLCheckedNodeId expression, bool ends)
     const NLFunctionEntry *const f = &c->functions[draft->function - 1];
     relations_of(check, given.value, f->parameters, draft->values, f->count,
                  &path, &found, failed);
-    Relation whole = {0};
-    if (given.value)
-        number_order(check, draft, given, ends, &whole);
+    parts_order(check, draft, given.value, ends, &path, &found);
     check->context->unentered = unentered;
-    Relation *known = NULL;
-    for (size_t i = 0; i < found.count && !known; ++i)
-        known = found.parts[i].path.depth ? NULL : &found.parts[i];
-    if (known) {
-        known->at_most = whole.at_most;
-        known->at_least = whole.at_least;
-    } else if (relation_told(&whole) &&
-               grow(&found.parts, &found.count, sizeof(whole), failed)) {
-        found.parts[found.count - 1] = whole;
-    }
-    if (draft->leaves) {
-        relations_meet(&draft->exits, &found, failed);
+    if (ends && draft->breaks_out)
+        relations_also(&found, &draft->breaks, failed);
+    Relations *const exits = breaks ? &draft->breaks : &draft->exits;
+    bool *const leaves = breaks ? &draft->breaks_out : &draft->leaves;
+    if (*leaves) {
+        relations_meet(exits, &found, failed);
         free(found.parts);
     } else {
-        draft->exits = found;
+        *exits = found;
     }
-    draft->leaves = true;
+    *leaves = true;
 }
 
 /* The one value that a body returns, or zero. */
@@ -936,22 +1031,8 @@ static void summary_add(Check *definition, size_t function,
     EffectPath path = {0};
     relations_of(definition, body_value(definition), f->parameters, values,
                  f->count, &path, &found, &all->failed);
-    for (size_t i = 0; draft->leaves && i < draft->exits.count; ++i) {
-        const Relation *const at = &draft->exits.parts[i];
-        Relation *known = (Relation *)relation_at(&found, &at->path);
-        if (!known &&
-            grow(&found.parts, &found.count, sizeof(*known), &all->failed)) {
-            known = &found.parts[found.count - 1];
-            *known = (Relation){.path = at->path};
-        }
-        if (!known)
-            continue;
-        known->same = known->same ? known->same : at->same;
-        known->at_most |= at->at_most;
-        known->at_least |= at->at_least;
-        if (!relation_told(known)) /* it is the last one */
-            --found.count;
-    }
+    if (draft->leaves)
+        relations_also(&found, &draft->exits, &all->failed);
     if (s->returns) {
         relations_meet(&s->relations, &found, &all->failed);
         free(found.parts);
@@ -1141,6 +1222,9 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
             fprintf(out, ",\"absent_variants\":%" PRIu64, r->absent);
         order_write(out, "at_most", names, r->at_most, r->same);
         order_write(out, "at_least", names, r->at_least, r->same);
+        order_write(out, "at_most_length", names,
+                    r->in_length & ~r->below_length, 0);
+        order_write(out, "below_length", names, r->below_length, 0);
         fputc('}', out);
     }
     fputs("]}\n", out);
@@ -1608,9 +1692,14 @@ static void compare_relations(const Check *check, const NLFunctionEntry *f,
     for (size_t i = 0; i < known->count; ++i) {
         const Relation *const r = &known->parts[i];
         NLValueId id = result;
+        /* A part of a variant that the result may not have. An order that the
+         * values deny then says that it does not have it. */
+        bool perhaps = false;
         for (size_t k = 0; id && k < r->path.depth; ++k) {
             const NLSemanticValueView *const v = &c->values[id - 1];
             const size_t step = r->path.steps[k];
+            perhaps |=
+                c->types[v->type - 1].view.kind == NL_TYPE_SUM && !v->variant;
             id = c->types[v->type - 1].view.kind != NL_TYPE_SUM
                      ? (step < v->field_count ? v->fields[step] : 0)
                  : v->variant ? (v->variant == step + 1 ? v->sum_payload : 0)
@@ -1657,13 +1746,30 @@ static void compare_relations(const Check *check, const NLFunctionEntry *f,
             const bool copy =
                 nl_integer_same_copy(check->artifact, c, id, bound);
             if (most)
-                relation_count(check, call, f, r, now.lower > entry.upper,
+                relation_count(check, call, f, r,
+                               !perhaps && now.lower > entry.upper,
                                copy || now.upper <= entry.lower,
                                "the order of a result and an argument");
             if (least)
-                relation_count(check, call, f, r, now.upper < entry.lower,
+                relation_count(check, call, f, r,
+                               !perhaps && now.upper < entry.lower,
                                copy || now.lower >= entry.upper,
                                "the order of a result and an argument");
+        }
+        for (size_t k = 0; k < f->count && k < 32; ++k) {
+            const NLValueId lent = call->values[k];
+            const bool below = r->below_length >> k & 1;
+            if (!lent || !(below || r->in_length >> k & 1))
+                continue;
+            const NLSemanticValueView span = c->values[lent - 1];
+            const NLIntegerRange now = known_range(c, id);
+            const size_t length = span.span_length;
+            relation_count(
+                check, call, f, r,
+                !perhaps && !span.span_open && now.lower + below > length,
+                !span.span_open && now.upper <= length &&
+                    now.upper + below <= length,
+                "the order of a result and the length of an argument");
         }
         if (r->variant || r->absent) {
             const NLSemanticValueView v = c->values[id - 1];

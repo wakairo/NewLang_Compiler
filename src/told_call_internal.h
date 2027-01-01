@@ -3,6 +3,7 @@
 
 #include "function_summary_internal.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -25,8 +26,9 @@ static void summary_forget(FunctionSummary *s)
 }
 
 typedef struct {
-    char text[NL_SEMANTIC_MAX_PARAMETERS * 128];
+    char text[NL_SEMANTIC_MAX_PARAMETERS * 256];
     size_t size;
+    bool full; /* it has no room for all */
 } BodyText;
 
 static void body_write(BodyText *out, const char *format, ...)
@@ -37,7 +39,101 @@ static void body_write(BodyText *out, const char *format, ...)
         vsnprintf(out->text + out->size, sizeof(out->text) - out->size, format,
                   arguments);
     va_end(arguments);
-    out->size += (size_t)length;
+    if (length < 0 || (size_t)length >= sizeof(out->text) - out->size)
+        out->full = true;
+    else
+        out->size += (size_t)length;
+}
+
+/* The name of a type in the source, if it has a short one. */
+static bool type_named(const NLSemanticContext *c, NLTypeId type, char *out,
+                       size_t room)
+{
+    const NLTypeEntry *const t = &c->types[type - 1];
+    if (t->option_target) {
+        const NLIntegerType *const held =
+            nl_integer_kind(c->types[t->option_target - 1].view.kind);
+        return held && snprintf(out, room, "Option<%s>", held->name) > 0;
+    }
+    const char *const name = t->name;
+    for (size_t i = 0; name && name[i]; ++i)
+        if (!isalnum((unsigned char)name[i]) && name[i] != '_')
+            return false;
+    return name && *name && strlen(name) < room && strcpy(out, name);
+}
+
+/* Whether the source has a function with the name of one that a told length
+ * needs. The body would call that one. */
+static bool length_named(const NLSemanticContext *c)
+{
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (strcmp(c->functions[i].name, "len") == 0 ||
+            strcmp(c->functions[i].name, "assert") == 0)
+            return true;
+    return false;
+}
+
+/* What the definition showed of a number. The other arm is never entered: a
+ * caller sees the facts of an arm that a value came out of, and not those of
+ * the statements before it. Gives the name of the number after that. */
+static const char *length_told(BodyText *out, const Relation *r,
+                               const char *name, size_t *next, char told[32])
+{
+    (void)snprintf(told, 32, "%s", name);
+    for (size_t i = 0; r && i < 32; ++i)
+        if (r->in_length >> i & 1) {
+            const char *const order = r->below_length >> i & 1 ? "<" : "<=";
+            const size_t last = (*next)++;
+            body_write(out,
+                       "let q%zu=if(%s%slen(p%zu)){%s}else{assert(false);%s};",
+                       last, told, order, i, told, told);
+            (void)snprintf(told, 32, "q%zu", last);
+        }
+    return told;
+}
+
+/* Gives back the same value, and tells of its parts. */
+static bool parts_told(BodyText *out, const NLSemanticContext *c, NLTypeId type,
+                       const Relations *all, size_t known)
+{
+    char name[128], told[32];
+    size_t next = 32; /* after those of the whole number */
+    bool any = false;
+    for (size_t i = 0; i < all->count; ++i)
+        any |= all->parts[i].path.depth == 1 && all->parts[i].in_length;
+    const NLTypeEntry *const t = &c->types[type - 1];
+    if (!any || !type_named(c, type, name, sizeof(name)) || !t->view.is_copy ||
+        !t->view.is_discardable)
+        return false;
+    if (t->view.kind != NL_TYPE_SUM) {
+        BodyText whole = {.size = 0};
+        body_write(&whole, "%s{", name);
+        for (size_t i = 0; i < t->view.field_count; ++i) {
+            const EffectPath path = {.depth = 1, .steps = {i}};
+            body_write(out, "let f%zu=r%zu@%s;", i, known, t->field_names[i]);
+            (void)snprintf(name, sizeof(name), "f%zu", i);
+            body_write(
+                &whole, "%s%s:%s", i ? "," : "", t->field_names[i],
+                length_told(out, relation_at(all, &path), name, &next, told));
+        }
+        body_write(out, "%s}}", whole.text);
+        out->full |= whole.full;
+        return true;
+    }
+    body_write(out, "match r%zu{", known);
+    for (size_t i = 0; i < t->view.variant_count; ++i) {
+        body_write(out, t->variant_types[i] ? "%s(v)=>{" : "%s=>{",
+                   t->variant_names[i]);
+        const EffectPath path = {.depth = 1, .steps = {i}};
+        if (t->variant_types[i])
+            body_write(
+                out, "%s::%s(%s)},", name, t->variant_names[i],
+                length_told(out, relation_at(all, &path), "v", &next, told));
+        else
+            body_write(out, "%s::%s},", name, t->variant_names[i]);
+    }
+    body_write(out, "}}");
+    return true;
 }
 
 /* The lesser or the greater one of the result and a parameter tells their
@@ -85,8 +181,16 @@ static bool summary_body(const NLSemanticContext *c, const NLFunctionEntry *f,
             body_order(&out, "<=", r->at_most, &known);
             body_order(&out, ">=", r->at_least, &known);
         }
-        body_write(&out, "r%zu}", known);
+        char name[32], told[32];
+        size_t next = 0;
+        (void)snprintf(name, sizeof(name), "r%zu", known);
+        const bool other = length_named(c);
+        if (other || !parts_told(&out, c, f->result, &s->relations, known))
+            body_write(&out, "%s}",
+                       length_told(&out, other ? NULL : r, name, &next, told));
     }
+    if (out.full)
+        return true;
     if (nl_body_create_told(out.text, parameters, f->count, &s->body) !=
         NL_CHECK_OK)
         return false;
