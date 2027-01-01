@@ -43,7 +43,7 @@ NLCheckStatus nl_recursive_option(NLSemanticContext *c, NLTypeId ptr,
     if (ptr == 0 || ptr > c->type_count)
         return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticTypeView p = c->types[ptr - 1].view;
-    const bool link = nl_link_pointer_type(c, ptr);
+    const bool link = nl_root_pointer_type(c, ptr);
     if (p.kind != NL_TYPE_PTR || p.target == 0 || p.target > c->type_count ||
         (!link && !c->types[p.target - 1].recursive_header))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
