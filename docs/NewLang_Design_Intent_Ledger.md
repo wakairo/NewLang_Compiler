@@ -864,5 +864,5 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **数え方：** 元が何人かは `Allocation` で決まる。選ぶ前の `ptr` が使えるかは、live root が同じかで決まる。片方の辺だけが同じ領域に作り直すと、`Allocation` は一つでも root は二つある。
 - **Domain：** 持ち主の Domain は、包みの外の live root も治められる。くり返しの始めで「完結した」とだけ仮定すると、外の root を残して Domain を終えるプログラムを通す（Fの反例、[#2657](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281571437) ）。だから、治める root が自分の物だけであることを、entry と全ての continue で示す。
 - **後の拡張への影響：** くり返しは、各周の始めに一つの完結した package とだけ仮定する帰納で足りる。周をまたぐ相関を後で足しても、この規則は変わらない。
-- **下限に含めない：** 一つの package が二つ以上の live root を持つ場合と、package の Domain が外の live root も治める場合。意味は同じ規則のままで、証明を約束しないだけ。
+- **下限を広げない所：** 一つの package が二つ以上の live root を持つ場合と、package の Domain が外の live root も治める場合は、前から約束していた形（IF の前からある物を、腕の tail から元のまま渡す）だけを下限に残す。意味は同じ規則のままで、証明を約束する範囲だけの話。
 - **DEFER：** 既存の確保操作のほかによる core grant の発行、消費した責務を戻す形。
