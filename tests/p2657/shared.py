@@ -111,16 +111,20 @@ def again(name, number, life="life"):
             f"Page {{ no: {number} }}, s) }}; ", f"Bare {{ at: new{name}, mem: mem{name} }}")
 
 
-def give(number, way):
+def give(number, way, packed=False, actual="ata, mema, atb, memb"):
     """An entry whose function takes the parts of both owners and the Domain."""
     edges = [(END % (ended, "life", ended, ended, ended),
               f"Full {{ at: at{kept}, mem: mem{kept}, life: life }}") for kept, ended in ("ab", "ba")]
     (x, a), (y, b) = edges
     body = (f"if (c) {{ {x}return {a}; }} else {{ unit }}; {y}{b}" if way == "return"
             else join(way, *edges))
+    if packed:
+        body = ("let a = Bare { at: ata, mem: mema }; let b = Bare { at: atb, mem: memb }; "
+                f"let k = {join(way, edge('a', 'b', 'rebuild'), edge('b', 'a', 'change'))}; "
+                "let Bare { at, mem } = k; Full { at: at, mem: mem, life: life }")
     call = (OPEN % ("a", "a", "a") + OPEN % ("b", "b", "b")
             + "let Full { at, mem, life: kept } = "
-            f"give{number}(ata, mema, atb, memb, life, c); let k = Bare {{ at: at, mem: mem }}; ")
+            f"give{number}({actual}, life, c); let k = Bare {{ at: at, mem: mem }}; ")
     return ENTRY % (GIVE % (number, body), number, "life",
                     call + (CLOSE + DOMAINS).replace("(life)", "(kept)"))
 
@@ -164,6 +168,9 @@ def main():
     for number, way in enumerate((*ways, "return"), 200):
         sources[number] = give(number, way)
         expected[str(number)] = expected[str(4 * 4 * ways.index(way) if way in ways else 0)]
+    for number, way in enumerate(ways, 210):
+        sources[number] = give(number, way, True)
+        expected[str(number)] = expected[str(4 * 4 * ways.index(way) + 4 + 2)]
     kept = edge("a", "b", "as it is"), edge("b", "a", "as it is")
     wrong = {
         "two Domains": ("other", (edge("a", "b", "as it is", "other"), kept[1]), CLOSE + DOMAINS),
@@ -201,7 +208,13 @@ def main():
                 # A function with two Domains does not know which one a loop needs.
                 if result.returncode != 3 or not function and code not in result.stderr:
                     raise SystemExit(f"{reason}, {function}: {result}")
-    print(f"{len(sources)} selections pass; {2 * len(programs)} are refused")
+        for way, packed in product(ways, (False, True)):
+            source.write_text(PRELUDE + give(0, way, packed, "ata, memb, atb, mema"))
+            for mode in (("--check",), ("--emit-c-library", output / "wrong")):
+                result = invoke(compiler, *mode, source)
+                if result.returncode != 3 or "P4-ALLOCATION-MISMATCH" not in result.stderr:
+                    raise SystemExit(f"mixed parts, {way}, {packed}: {result}")
+    print(f"{len(sources)} selections pass; {2 * (len(programs) + len(ways))} are refused")
 
 
 if __name__ == "__main__":

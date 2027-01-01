@@ -14311,23 +14311,29 @@ static bool model_shared_owner(Check *check, NLValueId payload,
         (c->places[root - 1].governing_domain &&
          c->places[root - 1].governing_domain != domain))
         return true;
-    for (size_t i = 0; i < check->symbolic_owner_values; ++i) {
+    bool whole = false, separate = allocation <= check->symbolic_owner_values;
+    for (size_t i = 0; !whole && i < check->symbolic_owner_values; ++i) {
         const NLSemanticValueView original = c->values[i];
-        if (original.type != owner.type ||
-            original.field_count != owner.field_count ||
-            !nl_shared_owner_fields(c, original.type, parts) ||
-            original.fields[parts[1]] != allocation ||
-            !nl_same_reference(
-                link.reference,
-                c->values[original.fields[parts[0]] - 1].reference))
+        if (!nl_custody_owner_fields(c, original.type, parts) &&
+            !nl_shared_owner_fields(c, original.type, parts))
             continue;
+        if (original.field_count !=
+            c->types[original.type - 1].view.field_count)
+            continue;
+        const bool same_pointer = nl_same_reference(
+            link.reference, c->values[original.fields[parts[0]] - 1].reference);
+        const bool same_allocation = original.fields[parts[1]] == allocation;
+        whole = original.type == owner.type && same_pointer && same_allocation;
+        separate &= !same_pointer && !same_allocation;
+    }
+    /* The two can also be formals of their own. */
+    if (whole || separate) {
         govern_symbolic_root(c, root, domain);
         if (!host(check, nl_raw_model_definition_root(c, root), span))
             return false;
         const NLBackingRegionId region = c->places[root - 1].placement.region;
         c->values[allocation - 1].allocation_region = region;
         nl_sem_end_value(c, c->regions[region - 1].definition_allocation);
-        return true;
     }
     return true;
 }
