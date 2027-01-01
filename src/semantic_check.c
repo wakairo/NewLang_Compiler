@@ -9891,6 +9891,7 @@ static bool body_result(Check *check, NLTypeId declared, NLCheckedNodeId body,
  */
 static bool join_if_function_exits(Check *);
 static bool join_owner_exits(Check *, NLSemanticContext *, NLSourceSpan);
+static bool selected_product(const NLSemanticContext *, NLTypeId);
 static void if_precision(Check *, NLSourceSpan);
 
 static bool function_block_impl(Check *check, const NLSyntaxView *syntax,
@@ -9949,7 +9950,7 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
 {
     NLSemanticContext *entry = NULL;
     if ((nl_custody_sum_type(check->context, check->function_result) ||
-         nl_custody_owner_type(check->context, check->function_result)) &&
+         selected_product(check->context, check->function_result)) &&
         !host(check, nl_sem_clone(check->context, &entry), syntax->span))
         return false;
     const bool passed = function_block_impl(check, syntax, entry);

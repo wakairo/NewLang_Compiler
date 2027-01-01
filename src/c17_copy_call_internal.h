@@ -1810,10 +1810,15 @@ static bool copy_call_owner_exits(const CopyCallFrame *frame,
             edges[count++] =
                 (CopyCallEdge){world, f->exit_value_prefix, exit->values[0]};
     }
-    known = known && copy_call_selected_custody(
-                         f->context,
-                         root->terminates ? root->returned : root->results[0],
-                         edges, count);
+    const NLCheckedResult result =
+        root->terminates ? root->returned : root->results[0];
+    /* As in an arm, a package without a Domain of its own goes by its members.
+     */
+    const bool custody = copy_call_custody_type(f->context, result.type);
+    for (size_t i = 0; known && !custody && i < count; ++i)
+        known = edges[i].given.value && edges[i].given.type == result.type;
+    known = known && (!custody || copy_call_selected_custody(f->context, result,
+                                                             edges, count));
     free(edges);
     return known;
 }

@@ -129,6 +129,28 @@ def give(number, way, packed=False, actual="ata, mema, atb, memb"):
                     call + (CLOSE + DOMAINS).replace("(life)", "(kept)"))
 
 
+LEAVE = """fn leave%d(a: Bare, life: ref<read, LifetimeDomain>, c: bool) -> Bare {
+    if (c) { %s } else { unit }; %s
+}
+"""
+
+
+def leave(number, first, second, actual="a"):
+    """An entry whose function gives its one owner back through two returns."""
+    def way(how, value):
+        if how == "as it is":
+            return "", "a"
+        text = "let Bare { at, mem } = a; "
+        if how == "change":
+            text += f"let w = ref_from_ptr(write, at, life); store(w@no, u8({value})); "
+        return text, "Bare { at: at, mem: mem }"
+    (x, a), (y, b) = way(first, 20), way(second, 30)
+    call = (OPEN % ("b", "b", "b") + END % ("b", "life", "b", "b", "b")
+            + f"let k = loan_read(life) {{ |x| leave{number}({actual}, x, c) }}; ")
+    return ENTRY % (LEAVE % (number, f"{x}return {a};", y + b), number, "life",
+                    call + CLOSE + DOMAINS)
+
+
 def main():
     compiler, cc, sanitizer = sys.argv[1:4]
     flags = ["-std=c17", "-O1", "-Wall", "-Wextra", "-Werror"]
@@ -171,6 +193,12 @@ def main():
     for number, way in enumerate(ways, 210):
         sources[number] = give(number, way, True)
         expected[str(number)] = expected[str(4 * 4 * ways.index(way) + 4 + 2)]
+    quiet = {"as it is": 2, "rebuild": 2, "change": None}
+    for number, (one, two) in enumerate(product(quiet, quiet), 220):
+        sources[number] = leave(number, one, two)
+        left, right = quiet[one] or 20, quiet[two] or 30
+        expected[str(number)] = " " + " ".join(
+            map(str, [right, left] * 2 + [0] * 4 + [1] * 4 + [right, left] * 12))
     kept = edge("a", "b", "as it is"), edge("b", "a", "as it is")
     wrong = {
         "two Domains": ("other", (edge("a", "b", "as it is", "other"), kept[1]), CLOSE + DOMAINS),
