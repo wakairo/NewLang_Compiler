@@ -6347,6 +6347,21 @@ integer_binary_result(Check *check, const NLSyntaxView *syntax,
                                    .scalar_result = {type, known, bits}});
 }
 
+/* An operator does not take the types of its two sides. What to advise depends
+ * on whether they are the same. */
+static void fail_operands(Check *check, NLSourceSpan span, const char *code,
+                          const char *message, const NLCheckedNodeView *left,
+                          const NLCheckedNodeView *right)
+{
+    fail(check, NL_CHECK_SEMANTIC_ERROR, span, code, message);
+    NLSemanticTypeView type;
+    if (left->type == right->type &&
+        nl_semantic_type_view(check->context, left->type, &type)) {
+        check->diagnostic.same_operands = true;
+        check->diagnostic.operand_type = type.kind;
+    }
+}
+
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                                       NLCheckedNodeId left,
                                       NLCheckedNodeId right)
@@ -6358,8 +6373,9 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     if (check->terminated || !integer || lhs.type != rhs.type ||
         lhs.result_count != 1 || rhs.result_count != 1 ||
         lhs.results[0].type != lhs.type || rhs.results[0].type != rhs.type) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, operator, "INTEGER-OPERAND-TYPE",
-             "integer operands must have the same exact type");
+        fail_operands(check, operator, "INTEGER-OPERAND-TYPE",
+                      "integer operands must have the same exact type", &lhs,
+                      &rhs);
         return 0;
     }
     const NLSemanticValueView a = c->values[lhs.results[0].value - 1];
@@ -6399,13 +6415,16 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
             check->diagnostic.arithmetic = bounds;
             return 0;
         }
+        if (result == NL_INTEGER_FORBIDDEN) {
+            fail_operands(check, operator, "INTEGER-OPERATOR-TYPE",
+                          "operation is not selected for this integer type",
+                          &lhs, &rhs);
+            return 0;
+        }
         fail(check, NL_CHECK_SEMANTIC_ERROR, operator,
-             result == NL_INTEGER_FORBIDDEN      ? "INTEGER-OPERATOR-TYPE"
-             : result == NL_INTEGER_ZERO_DIVISOR ? "INTEGER-DIVISOR-ZERO"
-                                                 : "INTEGER-ARITHMETIC-RANGE",
-             result == NL_INTEGER_FORBIDDEN
-                 ? "operation is not selected for this integer type"
-             : result == NL_INTEGER_ZERO_DIVISOR
+             result == NL_INTEGER_ZERO_DIVISOR ? "INTEGER-DIVISOR-ZERO"
+                                               : "INTEGER-ARITHMETIC-RANGE",
+             result == NL_INTEGER_ZERO_DIVISOR
                  ? "the divisor must be nonzero"
                  : "the mathematical result is outside the integer type's "
                    "range");
@@ -6610,19 +6629,20 @@ static NLCheckedNodeId scalar_comparison(Check *check,
         lhs.type != operand_type || rhs.type != operand_type ||
         lhs.results[0].type != operand_type ||
         rhs.results[0].type != operand_type) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR,
-             syntax->data.equality.operator_span,
-             point     ? "UINTPTR-COMPARISON-TYPE"
-             : address ? "ADDR-COMPARISON-TYPE"
-             : less    ? "USIZE-LESS-THAN-TYPE"
-             : equal   ? "USIZE-EQUALITY-TYPE"
-                       : "USIZE-COMPARISON-TYPE",
-             point ? "coordinate comparison requires two exact uintptr operands"
-             : address
-                 ? "address comparison requires two exact core addr operands"
-             : less  ? "< requires two exact core usize operands"
-             : equal ? "== requires two exact core usize operands"
-                     : "comparison requires two exact core usize operands");
+        fail_operands(
+            check, syntax->data.equality.operator_span,
+            point     ? "UINTPTR-COMPARISON-TYPE"
+            : address ? "ADDR-COMPARISON-TYPE"
+            : less    ? "USIZE-LESS-THAN-TYPE"
+            : equal   ? "USIZE-EQUALITY-TYPE"
+                      : "USIZE-COMPARISON-TYPE",
+            point ? "coordinate comparison requires two exact uintptr operands"
+            : address
+                ? "address comparison requires two exact core addr operands"
+            : less  ? "< requires two exact core usize operands"
+            : equal ? "== requires two exact core usize operands"
+                    : "comparison requires two exact core usize operands",
+            &lhs, &rhs);
         return 0;
     }
     if (point && !local_address_context(check)) {
@@ -6770,10 +6790,12 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
     if (check->terminated || a.type != type || b.type != type ||
         a.result_count != 1 || b.result_count != 1 ||
         a.results[0].type != type || b.results[0].type != type) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, s->data.equality.operator_span,
-             remainder ? "USIZE-REMAINDER-TYPE" : "USIZE-DIVISION-TYPE",
-             remainder ? "% requires exact core usize operands"
-                       : "/ requires exact core usize operands");
+        fail_operands(check, s->data.equality.operator_span,
+                      remainder ? "USIZE-REMAINDER-TYPE"
+                                : "USIZE-DIVISION-TYPE",
+                      remainder ? "% requires exact core usize operands"
+                                : "/ requires exact core usize operands",
+                      &a, &b);
         return 0;
     }
     if (logical_right_not_evaluated(check))
@@ -6881,14 +6903,15 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
     if (check->terminated || lhs.result_count != 1 || rhs.result_count != 1 ||
         lhs.type != quantity || rhs.type != quantity ||
         lhs.results[0].type != quantity || rhs.results[0].type != quantity) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR,
-             syntax->data.equality.operator_span,
-             multiplication ? "USIZE-MULTIPLICATION-TYPE"
-             : subtraction  ? "USIZE-SUBTRACTION-TYPE"
-                            : "USIZE-ADDITION-TYPE",
-             multiplication ? "* requires two exact core usize operands"
-             : subtraction  ? "- requires two exact core usize operands"
-                            : "+ requires two exact core usize operands");
+        fail_operands(
+            check, syntax->data.equality.operator_span,
+            multiplication ? "USIZE-MULTIPLICATION-TYPE"
+            : subtraction  ? "USIZE-SUBTRACTION-TYPE"
+                           : "USIZE-ADDITION-TYPE",
+            multiplication ? "* requires two exact core usize operands"
+            : subtraction  ? "- requires two exact core usize operands"
+                           : "+ requires two exact core usize operands",
+            &lhs, &rhs);
         return 0;
     }
     const NLSemanticValueView a = c->values[lhs.results[0].value - 1];

@@ -2,6 +2,7 @@
 #define _XOPEN_SOURCE 700
 #endif
 #include "diagnose.h"
+#include "ordinary_integer_internal.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -1074,9 +1075,49 @@ static const char *foreign_spelling(Repairer *r, size_t i, const char *code)
     return NULL;
 }
 
-/* Words for a refusal that has no text to try. */
-static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
+/* Words for an operator that does not take the types of its sides. */
+static void advise_operator(const NLRefusal *refusal, NLRepair *repair)
 {
+    const NLCheckDiagnostic *const found = &refusal->diagnostic;
+    const char *const name = refusal->text + found->span.start_byte;
+    const int length = (int)(found->span.end_byte - found->span.start_byte);
+    const NLIntegerType *const type =
+        found->same_operands ? nl_integer_kind(found->operand_type) : NULL;
+    if (strcmp(found->diagnostic.code, "INTEGER-SHIFT-TYPE") == 0)
+        (void)nl_repair_fix(
+            repair, NL_FIX_SPELLING, NL_FIX_PERSON,
+            "the left side is a u8, u16, u32 or u64 and the count is a usize, "
+            "as in x %.*s usize(n)",
+            length, name);
+    else if (!found->same_operands)
+        (void)nl_repair_fix(repair, NL_FIX_SPELLING, NL_FIX_PERSON, "%s",
+                            "both sides need the same integer type; convert "
+                            "one of them, as in usize(x)");
+    else if (type && type->family == NL_INTEGER_MODULAR)
+        (void)nl_repair_fix(
+            repair, NL_FIX_SPELLING, NL_FIX_PERSON,
+            "%s has no `%.*s`, only %s; to use it, convert both sides, as in "
+            "usize(x) %.*s usize(y)",
+            type->name, length, name,
+            *name == '/' || *name == '%' ? "`+`, `-`, `*`, `==` and `!=`"
+                                         : "the comparisons `==` and `!=`",
+            length, name);
+    else if (found->operand_type == NL_TYPE_BYTE)
+        (void)nl_repair_fix(
+            repair, NL_FIX_SPELLING, NL_FIX_PERSON,
+            "byte has no `%.*s`; convert both sides, as in u8(x) %.*s u8(y)",
+            length, name, length, name);
+    else if (!type)
+        (void)nl_repair_fix(
+            repair, NL_FIX_SPELLING, NL_FIX_PERSON,
+            "this type has no `%.*s`; it is not an integer type", length, name);
+}
+
+/* Words for a refusal that has no text to try. */
+static void advise(Repairer *r, NLRepair *repair, size_t i,
+                   const NLRefusal *refusal)
+{
+    const char *const code = refusal->diagnostic.diagnostic.code;
     static const struct {
         const char *code, *words;
     } advice[] = {
@@ -1123,10 +1164,7 @@ static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
         if (length > 5 && strcmp(code + length - 5, "-TYPE") == 0 &&
             (strncmp(code, "USIZE-", 6) == 0 ||
              strncmp(code, "INTEGER-", 8) == 0))
-            (void)nl_repair_fix(
-                repair, NL_FIX_SPELLING, NL_FIX_PERSON, "%s",
-                "both sides need the same integer type; convert "
-                "one of them, as in usize(x)");
+            advise_operator(refusal, repair);
     }
 }
 
@@ -1226,7 +1264,7 @@ bool nl_diagnose_syntax(const NLRefusal *refusal, unsigned attempt,
          * run; only what is left out can take a fact away. */
         out->guess = draft.removes;
     } else {
-        advise(&r, out, i, code);
+        advise(&r, out, i, refusal);
         /* Without words, a readable text goes to the next repairer. */
         found = !refusal->parsed || out->fix_count;
     }
