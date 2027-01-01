@@ -116,6 +116,7 @@ RUNS = {
     "a Storage": storage(f"let q = {same('raw')}; deallocate(allocation, q);"),
     "a Slot": storage(f"let s = into_slot<Node>(raw); let q = {same('s')};"
                       " let f = erase_slot<Node>(q); deallocate(allocation, f);"),
+    "an arm writes the owner's node": lease(f"let m = {same('set(l, u8(7))', 'l')}; {SEVEN}", SET),
 }
 STOPS = {
     "the old name after": ("P3-USE-AFTER-CONSUME", lease(f"let m = {same('l')}; end(l, u8(7));")),
@@ -127,7 +128,6 @@ STOPS = {
     "a reference leaves": ("P8-EXIT-DEPENDENCY", lease(
         f"let m = {same('l')}; let Lease {{ p: q, a, d }} = m;"
         " let r = loan_read(d) { |x| ref_from_ptr(read, q, x) }; end(Lease { p: q, a: a, d: d }, u8(7));")),
-    "an arm makes a new owner": ("OWNER-SELECT-DEFERRED", lease(f"let m = {same('set(l, u8(9))', 'l')}; {SEVEN}", SET)),
     "an arm writes the node": ("P6-JOIN-PRECISION", node(
         f"let l = Part {{ p: p, a: allocation }}; let m = {same(f'let old = {WRITE} l', 'l')};"
         f" {READ} assert(got == u8(7)); let Part {{ p: q, a }} = m; {finish(allocation='a')}", PART)),

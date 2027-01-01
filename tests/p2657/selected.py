@@ -141,9 +141,9 @@ PLACES = (
      "initialize(place, Letter { seal: u8(2), mark: u8(1) }, s) }; "
      "let z = Claim { root: r, room: o, rule: d, tag: u8(1) }; " + BOTH + " }, } }", "close(step(p))"),
 )
-# A match refuses these today, whoever gives the owner.
+# A match refuses these today where its arm hands them straight on.
 REFUSED_IN_MATCH = ("a new slot", "a new Domain")
-MATCHES = ("in a function", "in place", "on a result", "in an arm in a match")
+MATCHES = ("in a function", "in place", "on a result")
 # The definition uses the members of its formal as one owner. Every call has to give one.
 CROSSED = ("fn step(z: Claim, p: u8) -> Cabinet { " + PICKED % PASSES["a new slot"] + " }",
            "let Claim { root: ar, room: ao, rule: ad, tag: at } = a0; "
