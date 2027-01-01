@@ -75,11 +75,11 @@ def values(compiler, host, sanitizer, work):
     functions, checks = [], []
     for number, (write, value, turns, end) in part(enumerate(product(WRITES, VALUES, TURNS, ENDS))):
         body = f"let o = Pair {{ a: u8(1), b: u8(2) }}; {loop(write, value, turns, end)}"
-        for part, (result, kind, want) in enumerate(zip(
+        for place, (result, kind, want) in enumerate(zip(
                 ("o@a", "o@b", "r"), ("u8", "u8", "usize" if end == "state" else "u8"),
                 model(write, value, turns, end))):
-            functions.append(f"export(c) fn f{number}_{part}() -> {kind} {{ {body} {result} }}\n")
-            checks.append(f"    if (f{number}_{part}() != {want})\n"
+            functions.append(f"export(c) fn f{number}_{place}() -> {kind} {{ {body} {result} }}\n")
+            checks.append(f"    if (f{number}_{place}() != {want})\n"
                           f"        return puts(\"{write}, {value}, {turns}, {end}, {result}\"), 1;\n")
     sources = []
     # One program for each part keeps a program within the limits of the compiler.
