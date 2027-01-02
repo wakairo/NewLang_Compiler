@@ -45,6 +45,7 @@ typedef struct LoopControl {
     /* Slots in which a Continue hands on another owner than its iteration
      * received, and the variants that a sum in such a slot can have. */
     uint32_t replaced_owners;
+    uint32_t handed_owners; /* those that a Continue of this pass replaced */
     uint64_t replaced_tags[NL_CONTROL_MAX_SLOTS];
     /* Of those slots, the ones that can get a pointer without the right to
      * write. */
@@ -62,6 +63,21 @@ typedef struct LoopControl {
     NLValueId slots[NL_CONTROL_MAX_SLOTS]; /* what the loop received */
     size_t count, bindings, places, scopes;
 } LoopControl;
+
+/* The slots in which the loops inside one outermost loop replace their owners.
+ * Each look at an outer body checks the inner loops again, and they then start
+ * with identities for these parameters. It holds no fact of an entry. A loop
+ * that fails with it, or that replaces less at this entry, is checked without
+ * it, so what was checked before decides nothing. */
+typedef struct {
+    struct {
+        uint64_t path; /* of the calls that lead to the loop, mixed */
+        size_t start;
+        uint32_t slots;
+        bool refused; /* they once did not fit an entry of this loop */
+    } loops[64];
+    size_t count;
+} ReplacedLoops;
 
 /* Where a call was refused, from the line in the innermost body to the line
  * in the body that made the outermost call. */
@@ -143,6 +159,12 @@ static ProofWork wide_proofs(size_t first)
     };
     return (ProofWork){.limit = first > ORDINARY_FUNCTION ? first
                                                           : ORDINARY_FUNCTION};
+}
+
+static uint64_t mix_path(uint64_t path, uint64_t step)
+{
+    path = (path ^ step) * UINT64_C(0x9e3779b97f4a7c15);
+    return path ^ (path >> 32);
 }
 
 /* A few whole-source loop relations are recognised by their shape and keep a
@@ -233,7 +255,9 @@ typedef struct Check {
     Paths *paths;         /* borrowed while one path of a body is checked */
     bool *parted;         /* borrowed, or NULL: some path of it differs */
     bool closing_call;    /* one path of this call stands for the others */
-    LoopRoutes *loop_routes; /* borrowed through one checked unit */
+    LoopRoutes *loop_routes;       /* borrowed through one checked unit */
+    ReplacedLoops *replaced_loops; /* of the outermost loop, or NULL */
+    uint64_t call_path;            /* the calls inside that loop, mixed */
     NLCheckedFragment *origin_root, *origin_invocation;
     NLCheckedNodeId origin_call;
     NLCheckedNodeId body_call; /* exact immediate call, not the root call */
@@ -11477,41 +11501,44 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
     }
     NLSemanticContext *owner_before = NULL;
     bool scalar_h_read = false, result_world = false;
-    Check body = {.caller = caller,
-                  .answers = caller->answers,
-                  .answer_types = caller->answer_types,
-                  .paths = caller->paths,
-                  .parted = caller->parted,
-                  .scalar_h_read = &scalar_h_read,
-                  .result_world = &result_world,
-                  .body_budget = caller->body_budget,
-                  .branch_budget = caller->branch_budget,
-                  .depth = caller->depth,
-                  .definition = caller->definition,
-                  .governors = caller->governors,
-                  .symbolic_domains =
-                      caller->definition ? caller->symbolic_domains : 0,
-                  .symbolic_owner_values =
-                      caller->definition ? caller->symbolic_owner_values : 0,
-                  .symbolic_owner_places =
-                      caller->definition ? caller->symbolic_owner_places : 0,
-                  .closure_probe = caller->closure_probe,
-                  .iterating = caller->iterating,
-                  .caller_guard_path = caller->integer_guard_path,
-                  .loop_routes = caller->loop_routes,
-                  .wide = caller->wide || function->wide,
-                  .context = c,
-                  .source = function->body->source,
-                  .binding_floor = binding_floor,
-                  .namespace_floor = binding_floor,
-                  .arm_floor = binding_floor,
-                  .has_arm_floor = true,
-                  .in_function_body = true,
-                  .function_result = function->result,
-                  .function_binding_floor = binding_floor,
-                  .function_scope_floor = scope_floor,
-                  .function_place_floor = place_floor,
-                  .body_function = view(caller, call_id)->function};
+    Check body = {
+        .caller = caller,
+        .answers = caller->answers,
+        .answer_types = caller->answer_types,
+        .paths = caller->paths,
+        .parted = caller->parted,
+        .scalar_h_read = &scalar_h_read,
+        .result_world = &result_world,
+        .body_budget = caller->body_budget,
+        .branch_budget = caller->branch_budget,
+        .depth = caller->depth,
+        .definition = caller->definition,
+        .governors = caller->governors,
+        .symbolic_domains = caller->definition ? caller->symbolic_domains : 0,
+        .symbolic_owner_values =
+            caller->definition ? caller->symbolic_owner_values : 0,
+        .symbolic_owner_places =
+            caller->definition ? caller->symbolic_owner_places : 0,
+        .closure_probe = caller->closure_probe,
+        .iterating = caller->iterating,
+        .caller_guard_path = caller->integer_guard_path,
+        .loop_routes = caller->loop_routes,
+        .replaced_loops = caller->replaced_loops,
+        .call_path = mix_path(mix_path(caller->call_path, call_span.start_byte),
+                              view(caller, call_id)->function),
+        .wide = caller->wide || function->wide,
+        .context = c,
+        .source = function->body->source,
+        .binding_floor = binding_floor,
+        .namespace_floor = binding_floor,
+        .arm_floor = binding_floor,
+        .has_arm_floor = true,
+        .in_function_body = true,
+        .function_result = function->result,
+        .function_binding_floor = binding_floor,
+        .function_scope_floor = scope_floor,
+        .function_place_floor = place_floor,
+        .body_function = view(caller, call_id)->function};
     const bool resource_owner = ordinary_resource_body(c, function);
     if (!body.definition && called_from_c(caller))
         retain_entry_world(caller, &result_world);
@@ -16402,6 +16429,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
             loop_precision(check, view(check, child)->span);
             return 0;
         }
+        if (continuing && replaced && results[i].value != loop->slots[i])
+            loop->handed_owners |= UINT32_C(1) << i;
         if (continuing && !replaced && results[i].value != loop->slots[i] &&
             nl_owner_product_type(check->context, loop->types[i])) {
             const NLSemanticContext *entry =
@@ -18825,6 +18854,74 @@ static bool loop_returns(const Check *check, const NLSyntaxView *loop)
     return at == loop;
 }
 
+/* Return the slots that the last look at this loop replaced, or 0. */
+static uint32_t known_replaced(const Check *check, size_t start)
+{
+    const ReplacedLoops *const known = check->replaced_loops;
+    for (size_t i = 0; known && i < known->count; ++i)
+        if (known->loops[i].path == check->call_path &&
+            known->loops[i].start == start)
+            return known->loops[i].refused ? 0 : known->loops[i].slots;
+    return 0;
+}
+
+/* Keep SLOTS for the next look at this loop, or with none never use them
+ * again. Without room the next look finds them itself. */
+static void remember_replaced(const Check *check, size_t start, uint32_t slots)
+{
+    ReplacedLoops *const known = check->replaced_loops;
+    if (!known)
+        return;
+    size_t i = 0;
+    while (i < known->count && (known->loops[i].path != check->call_path ||
+                                known->loops[i].start != start))
+        ++i;
+    if (i == sizeof(known->loops) / sizeof(known->loops[0]))
+        return;
+    if (i == known->count)
+        known->count++;
+    known->loops[i].path = check->call_path;
+    known->loops[i].start = start;
+    known->loops[i].slots = slots;
+    known->loops[i].refused |= !slots;
+}
+
+/* Start LOOP again from the entry in RECEIVED, with identities for the
+ * parameters whose owner it replaces. */
+static bool loop_from_entry(Check *check, LoopControl *loop,
+                            const NLSemanticContext *received,
+                            const NLValueId *operands, NLValueId *slots,
+                            NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    NLSemanticContext *entry = NULL;
+    nl_loop_header_destroy(loop->header);
+    nl_control_state_destroy(loop->entry);
+    loop->header = NULL;
+    loop->entry = NULL;
+    if (!host(check, nl_sem_clone(received, &entry), span))
+        return false;
+    nl_sem_commit(c, entry);
+    loop->rebuilt_owners = 0;
+    for (size_t i = 0; i < loop->count; ++i) {
+        loop->slots[i] = operands[i];
+        if ((loop->replaced_owners & (UINT32_C(1) << i)) &&
+            !enter_replaced_owner(check, loop, i, span))
+            return false;
+        slots[i] = loop->slots[i];
+    }
+    loop->places = c->place_count;
+    if (!host(check, nl_control_state_create(c, &loop->entry), span) ||
+        !host(check,
+              nl_loop_header_create_bounded(loop->entry, loop->target, slots,
+                                            loop->count, true, false,
+                                            &loop->header),
+              span))
+        return false;
+    take_heap_operands(c, loop);
+    return true;
+}
+
 static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
 {
     LoopRoutes *const routes = check->loop_routes;
@@ -18876,6 +18973,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     NLSemanticContext *received = NULL; /* the entry with its own owners */
     NLLoopHeader *last = NULL;
     NLLoopRelations *refused = NULL;
+    ReplacedLoops replaced_loops = {.count = 0};
     NLCheckedNodeId id = 0;
     size_t i = 0;
     for (const NLSyntaxNode *p = syntax->data.loop.parameters; p != NULL;
@@ -18962,12 +19060,21 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
              nl_custody_sum_type(c, loop.types[i])) &&
             !host(check, nl_sem_clone(c, &received), syntax->span))
             goto cleanup;
-    take_heap_operands(c, &loop);
+    loop.replaced_owners =
+        received ? known_replaced(check, syntax->span.start_byte) : 0;
+    bool expected = loop.replaced_owners != 0;
+    const NLCheckDiagnostic diagnostic = check->diagnostic;
+    if (!expected)
+        take_heap_operands(c, &loop);
+    else if (!loop_from_entry(check, &loop, received, operands, slots,
+                              syntax->span))
+        goto unexpected;
     /* Only the last pass says which conditions nothing gets past. */
     NLUnenteredArms *const unentered = c->unentered;
     const size_t told = unentered ? unentered->count : 0;
 check_body:
     loop.replay_body = NULL;
+    loop.handed_owners = 0;
     if (unentered)
         unentered->count = told;
     const uint32_t replaced = loop.replaced_owners;
@@ -18997,6 +19104,8 @@ check_body:
     loop.returns = loop_returns(check, syntax);
     body.loop = &loop;
     body.iterating = true;
+    if (!body.replaced_loops)
+        body.replaced_loops = &replaced_loops;
     body.normal_integer_guard = NULL; /* a body never completes normally */
     if (retain_scalar_control) {
         loop.replay_body = body_artifact;
@@ -19031,40 +19140,19 @@ check_body:
         (loop.replaced_owners != replaced || loop.readonly_owners != readonly ||
          memcmp(replaced_tags, loop.replaced_tags, sizeof(replaced_tags)))) {
         /* Start again from the entry, with identities for these parameters. */
-        NLSemanticContext *entry = NULL;
         nl_loop_header_destroy(last);
-        nl_loop_header_destroy(loop.header);
-        nl_control_state_destroy(loop.entry);
-        last = loop.header = NULL;
-        loop.entry = NULL;
+        last = NULL;
         nl_h_custody_discard(check->artifact, body_artifact, &mark);
         body_artifact = NULL;
-        if (!host(check, nl_sem_clone(received, &entry), syntax->span))
-            goto cleanup;
-        nl_sem_commit(c, entry);
-        loop.rebuilt_owners = 0;
-        for (i = 0; i < count; ++i) {
-            loop.slots[i] = operands[i];
-            if ((loop.replaced_owners & (UINT32_C(1) << i)) &&
-                !enter_replaced_owner(check, &loop, i, syntax->span))
-                goto cleanup;
-            slots[i] = loop.slots[i];
-        }
-        loop.places = c->place_count;
+        remember_replaced(check, syntax->span.start_byte, loop.replaced_owners);
         passes = moved = rounds = 0;
         forget = start_forgetting;
         memset(changes, 0, sizeof(changes));
         if (check->allocation_budget)
             *check->allocation_budget = allocations;
-        if (!host(check, nl_control_state_create(c, &loop.entry),
-                  syntax->span) ||
-            !host(check,
-                  nl_loop_header_create_bounded(loop.entry, loop.target, slots,
-                                                count, true, false,
-                                                &loop.header),
-                  syntax->span))
+        if (!loop_from_entry(check, &loop, received, operands, slots,
+                             syntax->span))
             goto cleanup;
-        take_heap_operands(c, &loop);
         goto check_body;
     }
     if (ordinary_control && body.status != NL_CHECK_OUT_OF_MEMORY &&
@@ -19177,6 +19265,8 @@ check_body:
     }
     if (!host(&body, status, syntax->span))
         goto body_failure;
+    if (expected && loop.replaced_owners & ~loop.handed_owners)
+        goto unexpected;
     size_t breaks = 0, continues = 0, returns = 0;
     const NLControlExitView *first_break = NULL;
     for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
@@ -19522,7 +19612,34 @@ check_body:
     body_artifact = NULL;
     goto cleanup;
 body_failure:
-    inherit_check_diagnostic(check, &body);
+    if (!expected || body.status == NL_CHECK_OUT_OF_MEMORY ||
+        body.status == NL_CHECK_RESOURCE_LIMIT) {
+        inherit_check_diagnostic(check, &body);
+        goto cleanup;
+    }
+unexpected:
+    if (check->status == NL_CHECK_OUT_OF_MEMORY ||
+        check->status == NL_CHECK_RESOURCE_LIMIT)
+        goto cleanup;
+    /* Check this entry as if the loop had not been met before. */
+    check->status = NL_CHECK_OK;
+    check->diagnostic = diagnostic;
+    expected = false;
+    remember_replaced(check, syntax->span.start_byte, 0);
+    nl_loop_header_destroy(last);
+    last = NULL;
+    nl_h_custody_discard(check->artifact, body_artifact, &mark);
+    nl_h_custody_discard(check->artifact, previous, &mark);
+    body_artifact = previous = NULL;
+    loop.replaced_owners = loop.readonly_owners = 0;
+    memset(loop.replaced_tags, 0, sizeof(loop.replaced_tags));
+    passes = moved = rounds = 0;
+    forget = start_forgetting;
+    memset(changes, 0, sizeof(changes));
+    if (check->allocation_budget)
+        *check->allocation_budget = allocations;
+    if (loop_from_entry(check, &loop, received, operands, slots, syntax->span))
+        goto check_body;
 cleanup:
     for (i = 0; i < count; ++i)
         free(names[i]);
