@@ -51,13 +51,15 @@ _Static_assert(sizeof(NLReferenceFacts) - sizeof(size_t) ==
                        2 * sizeof(bool) + sizeof(uint16_t) +
                        sizeof(NLOccurrenceId),
                "compare each member of a reference");
+/* The name that an entry gives to a pointer decides nothing where the root is
+ * known. Where it is not, two names can be two roots. */
 static inline bool nl_same_reference(NLReferenceFacts a, NLReferenceFacts b)
 {
     return a.place == b.place && a.incarnation == b.incarnation &&
            a.scope == b.scope && a.provenance == b.provenance &&
            a.readable == b.readable && a.writable == b.writable &&
            a.occurrence_dependency == b.occurrence_dependency &&
-           a.assumed == b.assumed && a.named == b.named;
+           a.assumed == b.assumed && (a.place || a.named == b.named);
 }
 
 /* The members of a value, the parts of a place and the alternatives of a
@@ -264,6 +266,9 @@ struct NLSemanticContext {
      * checked path enters. */
     bool unreached_return;
     bool external_arguments; /* C passes them: the bodies need the world */
+    /* The definition has shown what its calls need under its own premises. Here
+     * it is only walked for its C. */
+    bool premises_given;
     /* Every loop is an ordinary one, and every entry keeps its world for the
      * ordinary emitter. No specialized route takes a part of the unit. */
     bool ordinary_only;
@@ -552,12 +557,11 @@ NLCheckStatus nl_sem_extend_types(NLSemanticContext *,
 NLCheckStatus nl_sem_clone(const NLSemanticContext *, NLSemanticContext **);
 void nl_sem_commit(NLSemanticContext *, NLSemanticContext *);
 /* Do two worlds that one expression left behind from the same entry, each with
- * its result or 0, go on in the same way? False where that is not shown. */
-NLCheckStatus nl_sem_same_continuation(const NLSemanticContext *entry,
-                                       const NLSemanticContext *a,
-                                       NLValueId left,
-                                       const NLSemanticContext *b,
-                                       NLValueId right, bool *same);
+ * its result or 0, go on in the same way? False where that is not shown. Says
+ * as well whether what a definition calls something differs between them. */
+NLCheckStatus nl_sem_same_continuation(
+    const NLSemanticContext *entry, const NLSemanticContext *a, NLValueId left,
+    const NLSemanticContext *b, NLValueId right, bool *same, bool *renamed);
 NLCheckStatus nl_sem_compound(NLSemanticContext *, NLSemanticTypeKind, NLTypeId,
                               NLAccessSyntax, bool, NLTypeId *);
 NLCheckStatus nl_sem_new_value(NLSemanticContext *, NLSemanticValueView,

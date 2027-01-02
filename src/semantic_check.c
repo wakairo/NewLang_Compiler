@@ -8052,6 +8052,7 @@ static bool closed_trial(Check *check, const NLSyntaxView *node,
     branch.context = NULL;
     branch.artifact = calloc(1, sizeof(*branch.artifact));
     *closed = false;
+    bool renamed = false;
     NLCheckStatus status =
         branch.artifact ? NL_CHECK_OK : NL_CHECK_OUT_OF_MEMORY;
     if (status == NL_CHECK_OK)
@@ -8081,7 +8082,7 @@ static bool closed_trial(Check *check, const NLSyntaxView *node,
             if (*first) {
                 status = nl_sem_same_continuation(check->context, *first,
                                                   result->value, branch.context,
-                                                  left.value, closed);
+                                                  left.value, closed, &renamed);
                 *closed &= result->type == left.type;
             } else {
                 *result = left;
@@ -8090,6 +8091,8 @@ static bool closed_trial(Check *check, const NLSyntaxView *node,
             }
         }
     }
+    if (renamed)
+        premise_unnamed(check->context, DOOR_ROUTE, "two ways through a call");
     nl_h_custody_discard(check->artifact, branch.artifact, &mark);
     return host(check, status, node->span);
 }
@@ -8166,12 +8169,12 @@ static NLCheckedNodeId closed_call(Check *check, const NLSyntaxView *node,
         goto done;
     /* The world that goes on is the one that the others were compared with. */
     const NLCheckedNodeView *const node_end = view(check, id);
-    bool same = false;
+    bool same = false, renamed = false;
     if (!host(check,
               nl_sem_same_continuation(
                   entry, end, result.value, check->context,
                   node_end->result_count ? node_end->results[0].value : 0,
-                  &same),
+                  &same, &renamed),
               node->span)) {
         id = 0;
     } else if (!same || first.limited || first.used != first.known) {
@@ -8180,6 +8183,8 @@ static NLCheckedNodeId closed_call(Check *check, const NLSyntaxView *node,
              "CONTROL-PATH-LIMIT", "a repeated call ends differently");
         id = 0;
     }
+    if (renamed)
+        premise_unnamed(check->context, DOOR_ROUTE, "two ways through a call");
 done:
     check->closing_call = closing;
     nl_semantic_destroy(entry);
@@ -11116,6 +11121,9 @@ static bool call_body(Check *check, NLCheckedNodeId call,
         function->body &&
         function->body == told_body(c, view(check, call)->function);
     SummaryCall audit = {0};
+    if (told && summary_of(c->summaries, view(check, call)->function)->shown &&
+        !premises_shown(check, call, function, arguments))
+        return false;
     if (told || !c->summaries || c->summaries->collecting) {
         carried_begin(check, call, function, arguments, &audit);
         const bool passes = told ? walk_body(check, call, function, arguments,
@@ -11330,9 +11338,11 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         .body_budget = caller->body_budget,
         .branch_budget = caller->branch_budget,
         .depth = caller->depth,
-        .definition = caller->definition,
+        .definition = caller->definition || c->premises_given,
         .governors = caller->governors,
-        .symbolic_domains = caller->definition ? caller->symbolic_domains : 0,
+        .symbolic_domains = caller->definition  ? caller->symbolic_domains
+                            : c->premises_given ? c->domain_count
+                                                : 0,
         .symbolic_owner_values =
             caller->definition ? caller->symbolic_owner_values : 0,
         .symbolic_owner_places =
@@ -11357,20 +11367,22 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         .function_scope_floor = scope_floor,
         .function_place_floor = place_floor,
         .body_function = view(caller, call_id)->function};
+    /* No caller has shown anything, and no C comes from it. */
+    const bool symbolic = body.definition && !c->premises_given;
     const bool resource_owner = ordinary_resource_body(c, function);
-    if (!body.definition && called_from_c(caller))
+    if (c->premises_given)
         retain_entry_world(caller, &result_world);
-    if (!body.definition &&
-        (resource_owner || has_domain_ref_parameter(c, function)))
+    if (!symbolic && called_from_c(caller))
         retain_entry_world(caller, &result_world);
-    if (!body.definition &&
-        (nl_ordinary_copy_product_type(c, function->result) ||
-         nl_fixed_array_type(c, function->result)))
+    if (!symbolic && (resource_owner || has_domain_ref_parameter(c, function)))
+        retain_entry_world(caller, &result_world);
+    if (!symbolic && (nl_ordinary_copy_product_type(c, function->result) ||
+                      nl_fixed_array_type(c, function->result)))
         retain_entry_world(caller, &result_world);
     body.body_call = call_id;
     if (owner_selector) {
         body.owner_choice = caller->owner_choice;
-        if (!body.definition)
+        if (!symbolic)
             retain_entry_world(caller, &result_world);
     }
     body.allocated_slice = owner_selector || five_tail_writer ||
@@ -11406,7 +11418,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
     }
     const bool local_copy = readonly_local_body(function, c);
     body.capture_copy_body =
-        ((!body.definition &&
+        ((!symbolic &&
           (function->count == 0 || readonly_current_body(function, c))) ||
          local_copy) &&
         function->result == nl_semantic_core_type(c, NL_TYPE_U8);
@@ -11415,7 +11427,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
      * only this authenticated scalar classification across function_block().
      */
     const bool predicate_result =
-        !body.definition && function->kind == NL_CHECKED_REGISTERED_CALL &&
+        !symbolic && function->kind == NL_CHECKED_REGISTERED_CALL &&
         ((function->count == 1 && function->parameters &&
           (function->parameters[0] == nl_semantic_core_type(c, NL_TYPE_USIZE) ||
            readonly_copy_body(function, c))) ||
@@ -11424,17 +11436,17 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         !function->caller_effects && !function->hidden_dependencies &&
         !function->owner_receiver;
     const bool widening_candidate =
-        !body.definition && nl_pure_widening_function(c, function);
+        !symbolic && nl_pure_widening_function(c, function);
     const NLCheckedNodeView *unit_actual = nl_pure_u8_unit_function(c, function)
                                                ? view(caller, arguments[0])
                                                : NULL;
     const bool scalar_unit_candidate =
-        !body.definition && caller->artifact == caller->origin_invocation &&
+        !symbolic && caller->artifact == caller->origin_invocation &&
         !caller->allocated_slice && !caller->in_source_loan && !caller->loop &&
         unit_actual && unit_actual->kind == NL_CHECKED_IDENTIFIER &&
         unit_actual->value_use == NL_VALUE_COPIED;
     NLSymbolId copy_parameters[2] = {0};
-    bool exact_formals = !body.definition && function->count != 0;
+    bool exact_formals = !symbolic && function->count != 0;
     const NLTypeId unit = nl_semantic_unit_type(c);
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView argument = *view(caller, arguments[i]);
@@ -11495,14 +11507,13 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
             nl_owner_product_type(c, argument.type)) {
             c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
                 true;
-            if (!body.definition)
+            if (!symbolic)
                 retain_entry_world(caller, &result_world);
         }
-        if (!body.definition &&
-            (span_type(c, function->parameters[i]) ||
-             ordinary_aggregate_ref(c, function->parameters[i]) ||
-             (ordinary_scalar_ref(c, function->parameters[i]) &&
-              (structured || scoped_read_adaptation))))
+        if (!symbolic && (span_type(c, function->parameters[i]) ||
+                          ordinary_aggregate_ref(c, function->parameters[i]) ||
+                          (ordinary_scalar_ref(c, function->parameters[i]) &&
+                           (structured || scoped_read_adaptation))))
             retain_entry_world(caller, &result_world);
         if (i < 2)
             copy_parameters[i] = symbol;
@@ -11540,7 +11551,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         caller->allocation_depth == 2 && caller->in_source_loan &&
         caller->binding_floor == caller->arm_floor && !caller->loop;
     if (function->count == 2 &&
-        (((!body.definition || allocated_definition_copy) &&
+        (((!symbolic || allocated_definition_copy) &&
           function->result == nl_semantic_core_type(c, NL_TYPE_U8)) ||
          function->result == 1)) {
         if (!host(&body,
@@ -11554,7 +11565,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         !source->custody_cases &&
         affine_sum_relay_signature(c, function->parameters, function->count,
                                    function->result);
-    if (relay && !body.definition)
+    if (relay && !symbolic)
         retain_entry_world(caller, &result_world);
     if (owner_selector &&
         !host(&body, nl_sem_clone(c, &owner_before), call_span))
@@ -11672,7 +11683,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
     NLDivisionUsizePlan division_plan;
     const bool entry_body = caller->artifact == caller->origin_root;
     bool ordinary_control = false;
-    if (entry_body && !body.definition &&
+    if (entry_body && !symbolic &&
         function->result == nl_semantic_unit_type(c)) {
         NLOrdinaryControlProfile profile;
         if (!host(&body, nl_control_profile(body.artifact, c, &profile),
@@ -11682,7 +11693,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                            nl_control_profile_needs_world(profile);
     }
     const bool quantity_result =
-        !ordinary_control && !body.definition &&
+        !ordinary_control && !symbolic &&
         (nl_guarded_usize_body_at(body.artifact, c, body.body_function,
                                   &quantity_plan) ||
          nl_quantity_usize_body_at(body.artifact, c, body.body_function,
@@ -11702,19 +11713,20 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         scalar_unit_candidate &&
         nl_pure_u8_unit_body_at(body.artifact, copy_parameters[0], c);
     const bool nominal_result =
-        entry_body && !body.definition && c->nominal_family &&
+        entry_body && !symbolic && c->nominal_family &&
         c->nominal_family->function == body.body_function;
     /* The grant consumer needs the existing machine-proved entry seal even
      * when no product value or scalar control triggers an ordinary profile. */
     const bool grant_result =
-        entry_body && !body.definition && body.function_result == unit &&
+        entry_body && !symbolic && body.function_result == unit &&
         (nl_h_origin_has_sites(caller->artifact)
              ? nl_allocated_copy_body(body.artifact, c)
              : c->domain_count > body.function_domain_floor);
     /* A nested invocation in an isolated symbolic definition never seals
      * that world as a result. The entry walk starts with no symbolic IDs and
      * reruns the same body under each call's real ordered actuals. */
-    if (!body.symbolic_domains && !body.symbolic_owner_values &&
+    if ((c->premises_given ||
+         (!body.symbolic_domains && !body.symbolic_owner_values)) &&
         (predicate_result || widening_result || scalar_unit_result ||
          scalar_h_read || current_result || result_world || ordinary_control ||
          quantity_result || nominal_result || five_tail_writer ||
@@ -20804,8 +20816,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
                                    .match_binding_prefix = c->binding_count});
     if (id == 0)
         return 0;
-    if (!check->definition && !certified && check->origin_root &&
-        check->origin_invocation &&
+    if ((!check->definition || c->premises_given) && !certified &&
+        check->origin_root && check->origin_invocation &&
         !host(check,
               nl_h_origin_site(check->origin_root, check->origin_invocation,
                                check->origin_call, check->artifact, id, init,
@@ -23110,7 +23122,7 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
     const NLSemanticValueView pointer = c->values[pv - 1];
     const bool owner = symbolic_owner_pointer(check, &pointer);
     const bool abstract =
-        check->definition && check->symbolic_domains &&
+        (c->premises_given || (check->definition && check->symbolic_domains)) &&
         ordinary_root_pointer(c, pointer.type) &&
         pointer.reference.provenance == NL_PROVENANCE_UNKNOWN &&
         !pointer.reference.place && !pointer.reference_count;
@@ -23165,7 +23177,7 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
         if (!unnamed_root(check, pt.target, domain, &facts, syntax->span))
             return 0;
     } else if (abstract) {
-        if (domain > check->symbolic_domains) {
+        if (!c->premises_given && domain > check->symbolic_domains) {
             (void)concrete_ref(check, pv, syntax->span);
             return 0;
         }
@@ -25167,11 +25179,23 @@ static NLValueId external_argument(Check *check, NLTypeId type, size_t first)
     NLSemanticContext *const c = check->context;
     const NLSemanticTypeView t = c->types[type - 1].view;
     NLSemanticValueView value = {.type = type};
+    if (t.kind == NL_TYPE_PTR && !nl_recursive_local_type(c, t.target)) {
+        const NLCheckStatus layout = nl_allocated_prepare_layout(c, t.target);
+        if (layout != NL_CHECK_SEMANTIC_UNSUPPORTED &&
+            !host(check, layout, (NLSourceSpan){0}))
+            return 0;
+    }
     if (t.kind == NL_TYPE_REF) {
-        const NLValueId referent =
-            unknown_product_member(check, t.target, (NLSourceSpan){0}, 0);
+        NLValueId referent = 0;
+        NLDomainId domain;
         NLPlaceId place;
         NLScopeId scope;
+        if (t.target != nl_semantic_domain_type(c))
+            referent =
+                unknown_product_member(check, t.target, (NLSourceSpan){0}, 0);
+        else if (!host(check, nl_sem_new_domain(c, &domain, &referent),
+                       (NLSourceSpan){0}))
+            return 0;
         if (!referent ||
             !host(check,
                   nl_sem_new_place(c, t.target, 0, true, referent, &place),
@@ -25226,6 +25250,8 @@ NLCheckStatus nl_semantic_bind_external_arguments(NLSemanticContext *context,
             goto failure;
     }
     check.context->external_arguments = true;
+    check.context->premises_given =
+        context->summaries && summary_of(context->summaries, function)->shown;
     nl_sem_commit(context, check.context);
     return NL_CHECK_OK;
 failure:
@@ -26165,6 +26191,26 @@ static void check_weakened(Check *check, size_t function)
     }
 }
 
+/* A call goes by the premises alone only if the definition holds with no more
+ * than they say. */
+static void premises_proved(Check *check, size_t function)
+{
+    NLSummaries *const all = check->context->summaries;
+    FunctionSummary *s = summary_of(all, function);
+    if (!s || !s->shown)
+        return;
+    NLUnenteredArms *const arms = check->context->unentered;
+    check->context->unentered = NULL;
+    check_weakened(check, function);
+    check->context->unentered = arms;
+    s = summary_of(all, function);
+    if (!s->more)
+        return;
+    nl_body_release(s->body);
+    s->body = NULL;
+    s->shown = false;
+}
+
 /* Whether a loop has the shape that a specialized route takes, wherever it
  * stands. Nothing that a summary decides is kept in such a unit. */
 static bool may_specialize(NLSemanticContext *c)
@@ -26297,6 +26343,8 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         const CallsMade calls = calls_made(check->context, d->function, NULL);
         const bool passes =
             decide_definition(check, d->function, calls, &trial);
+        if (passes)
+            premises_proved(check, d->function);
         ok = !all->failed && !all->log.failed &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
         if (!passes && !wide && !all->specialized && !trial.left) {

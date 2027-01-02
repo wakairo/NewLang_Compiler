@@ -155,7 +155,7 @@ static void body_order(BodyText *out, const char *compare, uint32_t parameters,
 static bool summary_body(const NLSemanticContext *c, const NLFunctionEntry *f,
                          FunctionSummary *s)
 {
-    if (s->unused || !s->returns)
+    if ((s->unused && !s->shown) || !s->returns)
         return true;
     for (size_t i = 0; i < s->effects.count; ++i)
         if (s->effects.effects[i].kind != EFFECT_CHANGE &&
@@ -273,6 +273,38 @@ static bool apply_summary_effect(Check *check, const LentPlace *lent,
     return true;
 }
 
+/* What the callee changes of a root that one of its pointers leads to. */
+static bool told_root_effect(Check *check, const FunctionSummary *s,
+                             const NLValueId *values,
+                             const SummaryEffect *effect, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    if (name_absent(c, s, values, effect->name))
+        return true;
+    const LentPlace at = {.place = named_root(c, s, values, effect->name)};
+    if (at.place) {
+        if (!effect_apply(check, at.place, &at, &effect->path, 0, span))
+            return false;
+        refresh_sum_bindings(check, at.place);
+        return true;
+    }
+    if (c->premises_given)
+        return true;
+    /* The caller received the pointer, and it is not known where it leads. Its
+     * own callers are told. What the caller itself knows of the root comes from
+     * a second way there, and then its premises do not suffice. */
+    FunctionSummary *const mine = premises_of(c);
+    const size_t name =
+        mine ? carried_name(c, mine, s, values, effect->name).name : 0;
+    if (!name) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "SUMMARY-PREMISE",
+             "the caller does not know what the call changes");
+        return false;
+    }
+    effect_note_path(&c->summaries->log, 0, name, &effect->path, effect->kind);
+    return true;
+}
+
 /* Shows the premises of the call, and then takes its effects. */
 static bool told_effects(Check *check, size_t function, const NLValueId *values,
                          NLSourceSpan span)
@@ -281,7 +313,9 @@ static bool told_effects(Check *check, size_t function, const NLValueId *values,
     const NLFunctionEntry *const f = &c->functions[function - 1];
     const FunctionSummary *const s = summary_of(c->summaries, function);
     Lent lent = lent_places(c, f->parameters, values, f->count);
-    const char *const refused = summary_refuses(check, f, s, &lent, span);
+    /* The premises were shown before the call began. */
+    const char *const refused =
+        s->shown ? NULL : summary_refuses(check, f, s, &lent, span);
     bool ok = !refused;
     if (refused)
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "SUMMARY-PREMISE",
@@ -295,6 +329,10 @@ static bool told_effects(Check *check, size_t function, const NLValueId *values,
                     refresh_sum_bindings(check, lent.places[j].place);
             }
     free(lent.places);
+    for (size_t i = 0; ok && i < s->effects.count; ++i)
+        if (s->effects.effects[i].name)
+            ok = told_root_effect(check, s, values, &s->effects.effects[i],
+                                  span);
     return ok;
 }
 

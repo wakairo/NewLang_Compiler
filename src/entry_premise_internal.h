@@ -18,12 +18,11 @@
  * first pass has seen what the loop does to the owner of the caller. To keep
  * too much opens a body, and no more.
  *
- * Only an audit reads this. No check is decided by it. */
+ * A call that shows all of them goes by the summary (told_call_internal.h). */
 
 static FunctionSummary *premises_of(const NLSemanticContext *c)
 {
-    return c->summaries && c->summaries->lines && c->summaries->collecting &&
-                   c->summaries->draft
+    return c->summaries && c->summaries->collecting && c->summaries->draft
                ? summary_of(c->summaries, c->summaries->draft->function)
                : NULL;
 }
@@ -398,6 +397,44 @@ static void premises_end(const NLSemanticContext *c, FunctionSummary *s)
         s->premises[s->premise_count - 1] =
             (Premise){.kind = PREMISE_UNNAMED,
                       .what = "a rule for this shape of function"};
+}
+
+/* Whether a call that shows the premises needs no more than the summary. So far
+ * only where the function ends nothing that it gets to: it reads and changes
+ * roots that live on, and gives back what has no link. */
+static bool premises_suffice(const NLSemanticContext *c,
+                             const NLFunctionEntry *f, const FunctionSummary *s)
+{
+    if (!s->walked || s->more || s->effects.unknown || f->summary ||
+        f->body->foreign || !summarized_value_type(c, f->result))
+        return false;
+    /* Nobody has looked yet at what else a signature can leave out. C, which
+     * shows nothing, has neither of these two to pass. */
+    bool follows = false;
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
+        follows |=
+            t.kind == NL_TYPE_PTR ||
+            (t.kind == NL_TYPE_REF && t.target == nl_semantic_domain_type(c));
+    }
+    if (!follows)
+        return false;
+    for (size_t i = 0; i < s->premise_count; ++i) {
+        const Premise *const p = &s->premises[i];
+        if (p->kind != PREMISE_ASSERT &&
+            (p->kind != PREMISE_LIVE || !p->a || !p->b || p->ends))
+            return false;
+    }
+    for (size_t i = 0; i < s->effects.count; ++i) {
+        const SummaryEffect *const e = &s->effects.effects[i];
+        bool known = !e->name;
+        for (size_t k = 0; !known && k < s->premise_count; ++k)
+            known = s->premises[k].kind == PREMISE_LIVE &&
+                    s->premises[k].a == e->name && s->premises[k].write;
+        if (e->kind != EFFECT_CHANGE || !known)
+            return false;
+    }
+    return true;
 }
 
 static void premises_free(FunctionSummary *s)

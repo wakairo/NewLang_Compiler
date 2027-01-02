@@ -525,15 +525,16 @@ static bool limits(void)
     nl_syntax_tree_destroy(tree);
     nl_source_destroy(source);
     static char chain[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS * 40];
-    /* The body of each function is checked again for a call with a pointer. */
+    /* The body of each function is checked again for a call that gives back a
+     * pointer. */
     for (size_t i = 0; i < NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS; ++i) {
         char declaration[80];
         if (i + 1 == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn f%zu(p:ptr<u8>)->unit{}", i);
+                           "fn f%zu(p:ptr<u8>)->ptr<u8>{p}", i);
         else
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn f%zu(p:ptr<u8>)->unit{f%zu(p)}", i, i + 1);
+                           "fn f%zu(p:ptr<u8>)->ptr<u8>{f%zu(p)}", i, i + 1);
         strcat(chain, declaration);
     }
     CHECK(unit_register(f.context, chain, NL_CHECK_RESOURCE_LIMIT,
@@ -541,13 +542,13 @@ static bool limits(void)
     chain[0] = 0;
     for (size_t i = 0; i < 14; ++i) {
         char declaration[100];
-        /* A call with a pointer checks the body of its function again. */
+        /* Such a call checks the body of its function again. */
         if (i == 13)
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn w%zu(p:ptr<u8>)->unit{}", i);
+                           "fn w%zu(p:ptr<u8>)->ptr<u8>{p}", i);
         else
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn w%zu(p:ptr<u8>)->unit{w%zu(p);w%zu(p);}", i,
+                           "fn w%zu(p:ptr<u8>)->ptr<u8>{w%zu(p);w%zu(p)}", i,
                            i + 1, i + 1);
         strcat(chain, declaration);
     }

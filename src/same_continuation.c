@@ -15,6 +15,7 @@ typedef struct {
     /* The partner of each value, newer fact, and payload place, or 0. */
     size_t *values[2], *facts[2], *payloads[2];
     size_t depth;
+    bool renamed; /* the names that a definition gives differ */
 } Pairing;
 
 /* A member that is added to these views has to be compared below. The reading
@@ -32,6 +33,14 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 336 &&
                                        sizeof(NLRawRegionEntry) == 208 &&
                                        sizeof(NLSemanticContext) == 256),
                "compare the new member of a semantic view");
+
+/* What a definition calls an object of its entry decides nothing here. But the
+ * world that goes on has one of the two names. */
+static bool named(Pairing *p, size_t a, size_t b)
+{
+    p->renamed |= a != b;
+    return true;
+}
 
 static bool same_id(size_t entry, size_t a, size_t b)
 {
@@ -55,15 +64,14 @@ static bool same_fact(Pairing *p, NLValueFactId a, NLValueFactId b)
                                     : paired(p->facts, a - entry, b - entry);
 }
 
-static bool same_reference(const Pairing *p, NLReferenceFacts a,
-                           NLReferenceFacts b)
+static bool same_reference(Pairing *p, NLReferenceFacts a, NLReferenceFacts b)
 {
     return same_id(p->entry->place_count, a.place, b.place) &&
            a.incarnation == b.incarnation &&
            same_id(p->entry->scope_count, a.scope, b.scope) &&
            a.provenance == b.provenance && a.readable == b.readable &&
            a.writable == b.writable && a.assumed == b.assumed &&
-           a.named == b.named &&
+           named(p, a.named, b.named) &&
            same_id(p->entry->occurrence_count, a.occurrence_dependency,
                    b.occurrence_dependency);
 }
@@ -132,7 +140,7 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
         !same_range(p, a->occupancy, b->occupancy) ||
         a->field_count != b->field_count || a->variant != b->variant ||
         !same_scalar(a, b) || a->absent_variants != b->absent_variants ||
-        a->entry_name != b->entry_name)
+        !named(p, a->entry_name, b->entry_name))
         return false;
     for (size_t i = 0; i < a->value_dependency_count; ++i)
         if (!same_id(p->entry->place_count, a->value_dependencies[i].place,
@@ -245,7 +253,8 @@ static bool same_payload(Pairing *p, NLOccurrenceId left, NLOccurrenceId right)
                                          &p->b->places[y->payload_place - 1];
     return a->live && b->live && !a->unreached && !b->unreached &&
            !a->independent_root && !b->independent_root &&
-           a->named == b->named && a->implicit_local == b->implicit_local &&
+           named(p, a->named, b->named) &&
+           a->implicit_local == b->implicit_local &&
            same_id(p->entry->type_count, a->type, b->type) &&
            same_id(p->entry->domain_count, a->governing_domain,
                    b->governing_domain) &&
@@ -275,7 +284,7 @@ static bool same_place(Pairing *p, NLPlaceId id)
         return true;
     if (!same_id(p->entry->type_count, a->type, b->type) ||
         a->live != b->live || a->independent_root != b->independent_root ||
-        a->unreached != b->unreached || a->named != b->named ||
+        a->unreached != b->unreached || !named(p, a->named, b->named) ||
         a->implicit_local != b->implicit_local ||
         !same_id(p->entry->domain_count, a->governing_domain,
                  b->governing_domain) ||
@@ -301,7 +310,7 @@ static bool same_region(Pairing *p, const NLRawRegionEntry *a,
                         const NLRawRegionEntry *b)
 {
     if (!same_value(p, a->definition_allocation, b->definition_allocation) ||
-        a->named != b->named || a->view.live != b->view.live ||
+        !named(p, a->named, b->named) || a->view.live != b->view.live ||
         a->view.size != b->view.size ||
         a->view.alignment != b->view.alignment ||
         a->view.ordinary_read != b->view.ordinary_read ||
@@ -424,7 +433,7 @@ static bool same_world(Pairing *p, NLValueId left, NLValueId right)
             return false;
     for (size_t i = 0; i < entry->domain_count; ++i)
         if (a->domains[i].live != b->domains[i].live ||
-            a->domains[i].entry_name != b->domains[i].entry_name ||
+            !named(p, a->domains[i].entry_name, b->domains[i].entry_name) ||
             !same_value(p, a->domains[i].value, b->domains[i].value))
             return false;
     for (size_t i = 0; i < entry->scope_count; ++i)
@@ -444,11 +453,9 @@ static bool same_world(Pairing *p, NLValueId left, NLValueId right)
            newer_ended(entry, b, p->values[1], p->payloads[1]);
 }
 
-NLCheckStatus nl_sem_same_continuation(const NLSemanticContext *entry,
-                                       const NLSemanticContext *a,
-                                       NLValueId left,
-                                       const NLSemanticContext *b,
-                                       NLValueId right, bool *same)
+NLCheckStatus nl_sem_same_continuation(
+    const NLSemanticContext *entry, const NLSemanticContext *a, NLValueId left,
+    const NLSemanticContext *b, NLValueId right, bool *same, bool *renamed)
 {
     *same = false;
     const NLSemanticContext *const worlds[] = {a, b};
@@ -478,6 +485,7 @@ NLCheckStatus nl_sem_same_continuation(const NLSemanticContext *entry,
         }
     }
     *same = same_world(&p, left, right);
+    *renamed |= *same && p.renamed;
 done:
     for (size_t i = 0; i < 2; ++i) {
         free(p.values[i]);

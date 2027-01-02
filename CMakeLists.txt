@@ -2858,6 +2858,9 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         set(owner_summary_variants "$<TARGET_FILE:newlangc_first_never>"
             "$<TARGET_FILE:newlangc_first_always>")
     endif()
+    add_test(NAME p2596_shown.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/shown.py"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "$<TARGET_FILE:newlangc>" ${owner_summary_variants})
     add_test(NAME p2596_exchange.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/exchange.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
