@@ -4,8 +4,6 @@
 #include <assert.h>
 #include <dirent.h>
 
-#include "../support/parts.h"
-
 typedef struct {
     NLSource *source, *entry;
     NLParser *parser, *entry_parser;
@@ -81,6 +79,8 @@ static bool valid(Input *a, NLLinearBreakView *out)
 }
 
 #ifdef P1184_OOM
+#include "../support/parts.h"
+
 /* This run takes every `step`-th failure point, starting after `first`. */
 static size_t first, step;
 static bool enabled;
