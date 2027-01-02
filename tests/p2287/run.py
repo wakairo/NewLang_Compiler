@@ -14,6 +14,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "p2271"))
 from perturbations import SUPPORT, run_cases, success
 
+sys.path.append(str(HERE.parent / "support"))
+from parts import COUNT, INDEX  # noqa: E402
+
+# The first run looks at these again, so it takes them.
+TRACED = ("conversion-early-return", "conversion-normal-return", "loop-copy-subtract-multiply-divide",
+          "conversion-calls-once", "three-carry-order")
+
 SUPPLEMENT = {
     "widen-then-narrow": 43,
     "shadowed-numeric-type": "P10-RESERVED-NAME",
@@ -84,12 +91,19 @@ def main(compiler, observer, legacy_observer, host, sanitizer, output=None):
             *((name, supplement[name], expected) for name, expected in SUPPLEMENT.items()),
             *repair, *return_conversions(),
         )
+        traced = [case for case in current_cases if case[0] in TRACED]
+        others = [case for case in current_cases if case[0] not in TRACED]
+        assert len(traced) == len(TRACED)
+        mine = [*(traced if INDEX == 0 else ()), *others[INDEX::COUNT]]
         run_cases(
             ((name, text, ORDINARY_INTEGER_HEADERS.get(
                 name, LOOP_CLOSURE_DIAGNOSTICS.get(name, expected)))
-             for name, text, expected in current_cases),
+             for name, text, expected in mine),
             {}, compiler, observer, host, sanitizer, base,
         )
+
+        if INDEX:
+            return
 
         for name, trace in (("conversion-early-return", b""),
                             ("conversion-normal-return", b"normal 65535\n")):

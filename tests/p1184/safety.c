@@ -4,6 +4,8 @@
 #include <assert.h>
 #include <dirent.h>
 
+#include "../support/parts.h"
+
 typedef struct {
     NLSource *source, *entry;
     NLParser *parser, *entry_parser;
@@ -79,6 +81,8 @@ static bool valid(Input *a, NLLinearBreakView *out)
 }
 
 #ifdef P1184_OOM
+/* This run takes every `step`-th failure point, starting after `first`. */
+static size_t first, step;
 static bool enabled;
 static size_t calls, fail_at;
 static void *sites[8192];
@@ -157,7 +161,7 @@ static void named(const char *path, bool census_only)
     site_list("named", total);
     printf("C245 CENSUS named=%zu\n", total);
     if (!census_only)
-        for (size_t point = 1; point <= total; ++point) {
+        for (size_t point = first + 1; point <= total; point += step) {
             sentinel(target);
             struct stat before, after;
             assert(stat(target, &before) == 0);
@@ -190,7 +194,7 @@ static void named(const char *path, bool census_only)
 }
 static void oom(const char *path, bool actual, size_t total)
 {
-    for (size_t point = 1; point <= total; ++point) {
+    for (size_t point = first + 1; point <= total; point += step) {
         Input a = {0};
         parse(&a, path);
         if (actual)
@@ -234,7 +238,7 @@ static void oom(const char *path, bool actual, size_t total)
 }
 int main(int argc, char **argv)
 {
-    assert(argc == 2 || argc == 3);
+    assert((argc == 2 || argc == 3) && nl_test_part(&first, &step));
     const size_t reg = census(argv[1], false), actual = census(argv[1], true);
     printf("C245 CENSUS registration=%zu actual=%zu total=%zu\n", reg, actual,
            reg + actual);

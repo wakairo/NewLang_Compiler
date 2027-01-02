@@ -10,6 +10,9 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 from fixtures import variant_cases, positive_cases
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 support = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1957" / "run.py"))
 only, function, branches, native, run, state = (
@@ -172,13 +175,17 @@ def main():
     if args.raw:
         args.raw.mkdir()
     with nullcontext(args.raw) if args.raw else TemporaryDirectory(prefix="p1961-byte-") as temp:
-        root = Path(temp)
+        root, mine = Path(temp), turns()
         for direct_count in (False, True):
             for name, text, oracle in positive_cases(direct_count):
+                if not mine():
+                    continue
                 work = root / name
                 work.mkdir()
                 positive(work, text, oracle, args.compiler, args.cc, args.sanitizer)
             for name, text, verdict in variant_cases(direct_count):
+                if not mine():
+                    continue
                 work = root / name
                 work.mkdir()
                 variant(work, text, verdict, args.compiler, args.cc, args.sanitizer)
