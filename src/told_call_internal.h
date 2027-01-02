@@ -19,6 +19,7 @@
 
 static void summary_forget(FunctionSummary *s)
 {
+    premises_free(s);
     free(s->effects.effects);
     free(s->relations.parts);
     nl_body_release(s->body);

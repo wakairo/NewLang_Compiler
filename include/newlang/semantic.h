@@ -140,6 +140,7 @@ typedef struct {
     uint16_t assumed; /* 1: an unproved promise chose this referent */
     NLOccurrenceId
         occurrence_dependency; /* refs only, separate from provenance */
+    size_t named; /* the audit: what the entry of a definition calls it */
 } NLReferenceFacts;
 #define NL_SEMANTIC_MAX_VARIANTS 64 /* host budget, not language limit */
 /* What was proved of an integer where it was evaluated. The endpoints are in
@@ -236,6 +237,7 @@ typedef struct {
     size_t parent_field_index, fixed_field_count;
     const NLPlaceId *fixed_fields;
     NLBackingRange placement; /* live root only; not part of its value */
+    size_t named; /* the audit: the name of a pointer to it, or zero */
 } NLSemanticPlaceView;
 #pragma GCC diagnostic pop
 typedef struct {

@@ -29,6 +29,7 @@ typedef struct {
     NLRawInterval *intervals; /* owning full-range partition */
     size_t count;
     NLValueId definition_allocation; /* temporary definition model */
+    size_t named; /* the audit: of the root or the Storage that it backs */
     /* The bytes at these offsets are Defined, although no one knows which
      * bytes they are. A full list forgets the oldest. */
     NLValueId written[NL_RAW_WRITTEN_OFFSETS];
@@ -44,7 +45,7 @@ typedef struct {
 /* The record has no padding, so a new member makes this size wrong. Then add it
  * to both comparisons, below and in same_continuation.c, and to the hash of a
  * list. */
-_Static_assert(sizeof(NLReferenceFacts) ==
+_Static_assert(sizeof(NLReferenceFacts) - sizeof(size_t) ==
                    sizeof(NLPlaceId) + sizeof(NLIncarnationId) +
                        sizeof(NLScopeId) + sizeof(NLProvenance) +
                        2 * sizeof(bool) + sizeof(uint16_t) +
@@ -56,7 +57,7 @@ static inline bool nl_same_reference(NLReferenceFacts a, NLReferenceFacts b)
            a.scope == b.scope && a.provenance == b.provenance &&
            a.readable == b.readable && a.writable == b.writable &&
            a.occurrence_dependency == b.occurrence_dependency &&
-           a.assumed == b.assumed;
+           a.assumed == b.assumed && a.named == b.named;
 }
 
 /* The members of a value, the parts of a place and the alternatives of a

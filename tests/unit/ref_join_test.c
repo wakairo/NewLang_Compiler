@@ -76,7 +76,7 @@ static bool boundary(void)
         CHECK(nl_semantic_seed_reference(
                   f.sem.context, name, f.read_type,
                   (NLReferenceFacts){f.a_place, place.incarnation, scope,
-                                     NL_PROVENANCE_VALID, true, false, 0, 0},
+                                     NL_PROVENANCE_VALID, true, false, 0, 0, 0},
                   &symbol) == NL_CHECK_OK);
         NLSemanticBindingView binding;
         CHECK(nl_semantic_binding_view(f.sem.context, symbol, &binding));
@@ -111,14 +111,15 @@ static bool invalid_facts(void)
     CHECK(join_create(&f, true));
     NLSemanticPlaceView p;
     CHECK(nl_semantic_place_view(f.sem.context, f.a_place, &p));
-    const NLReferenceFacts bad[] = {{f.a_place, p.incarnation + 1, f.a_scope,
-                                     NL_PROVENANCE_VALID, true, false, 0, 0},
-                                    {f.a_place, p.incarnation, f.a_scope,
-                                     NL_PROVENANCE_UNKNOWN, true, false, 0, 0},
-                                    {f.a_place, p.incarnation, f.a_scope,
-                                     NL_PROVENANCE_INVALID, true, false, 0, 0},
-                                    {f.a_place, p.incarnation, f.a_scope,
-                                     NL_PROVENANCE_VALID, false, false, 0, 0}};
+    const NLReferenceFacts bad[] = {
+        {f.a_place, p.incarnation + 1, f.a_scope, NL_PROVENANCE_VALID, true,
+         false, 0, 0, 0},
+        {f.a_place, p.incarnation, f.a_scope, NL_PROVENANCE_UNKNOWN, true,
+         false, 0, 0, 0},
+        {f.a_place, p.incarnation, f.a_scope, NL_PROVENANCE_INVALID, true,
+         false, 0, 0, 0},
+        {f.a_place, p.incarnation, f.a_scope, NL_PROVENANCE_VALID, false, false,
+         0, 0, 0}};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         NLSymbolId symbol;
         char name[24];
@@ -150,7 +151,7 @@ static bool invalid_facts(void)
               f.sem.context, "laundered", f.read_type,
               (NLReferenceFacts){occurrence.payload_place, p.incarnation,
                                  f.parent_scope, NL_PROVENANCE_VALID, true,
-                                 false, 0, 0},
+                                 false, 0, 0, 0},
               &symbol) == NL_CHECK_OK);
     CHECK(join_reject(&f, "observe(laundered)", NL_CHECK_SEMANTIC_ERROR,
                       "P6-OCCURRENCE-DEPENDENCY"));
