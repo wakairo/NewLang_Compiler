@@ -40,7 +40,53 @@ typedef struct {
     size_t count;
 } Relations;
 
+/* A name for a value at the entry of a definition: the way to it from a
+ * parameter. */
+typedef enum {
+    NAMED_PARAMETER,
+    NAMED_FIELD,
+    NAMED_TARGET,
+    NAMED_VARIANT
+} How;
 typedef struct {
+    How how;
+    size_t parent, step;
+    NLTypeId type;
+    NLValueId value;
+} Named;
+/* What the check of a definition took for granted
+ * (entry_premise_internal.h). */
+typedef enum {
+    PREMISE_LIVE,
+    PREMISE_BACKS,
+    PREMISE_SIZE,
+    PREMISE_ALONE,   /* the Domain governs nothing that is not ended here */
+    PREMISE_QUIET,   /* no ref to what the Domain governs is in use */
+    PREMISE_PROMISE, /* an author vouches for it, and a call can deny it */
+    PREMISE_ASSERT,  /* an author vouches for it */
+    PREMISE_UNNAMED  /* there is no word for it */
+} PremiseKind;
+typedef struct {
+    PremiseKind kind;
+    size_t a, b; /* names; zero where the entry has no name for it */
+    bool write, ends;
+    size_t size, alignment;
+    bool unreached; /* only an arm that no execution enters asks for it */
+    /* Of the caller itself, asked while a body is walked. */
+    bool own;
+    uint64_t ended;   /* of ALONE: one bit for the name of each ended root */
+    const char *what; /* of the last three kinds */
+} Premise;
+
+typedef struct {
+    Named *names;
+    size_t name_count;
+    Premise *premises;
+    size_t premise_count;
+    bool *relies_on; /* by function: its definition has to hold as well */
+    bool walked;     /* by the check whose premises are written down */
+    /* The premises do not tell all that the definition needs, or NULL. */
+    const char *more;
     const char *unused; /* why no call can use it, or NULL */
     bool collected;     /* the definition and all that it calls are checked */
     bool returns;
@@ -105,8 +151,11 @@ typedef struct {
 } SummaryDraft;
 
 struct NLSummaries {
+    /* Where a definition is checked again with no more than these premises. */
+    const FunctionSummary *weakened;
     EffectLog log;
     bool collecting;     /* no call is compared yet */
+    bool unreached;      /* in an arm that no execution enters */
     bool specialized;    /* a loop took its own route */
     bool telling;        /* a call goes by the summary, if there is one */
     SummaryDraft *draft; /* of the definition that is checked, or NULL */
@@ -641,6 +690,9 @@ static void summary_restart(const NLSemanticContext *c, size_t function)
                                    : NULL;
     if (!s)
         return;
+    free(s->names);
+    free(s->premises);
+    free(s->relies_on);
     free(s->effects.effects);
     free(s->relations.parts);
     *s = (FunctionSummary){0};
@@ -748,6 +800,8 @@ static size_t argument_integers(const NLSemanticContext *c,
     }
     return count;
 }
+
+#include "entry_premise_internal.h"
 
 static void summary_begin(Check *definition, size_t function,
                           const NLValueId *values, size_t places,
@@ -1189,6 +1243,8 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
                 apart = true;
             }
     }
+    fputs("],\"assumed\":[", out);
+    premises_write(out, c, f, s);
     fprintf(out, "],\"holds\":\"%s\",\"effects_known\":%s,\"effects\":[",
             !known  ? "unknown"
             : apart ? "apart"
@@ -1243,7 +1299,8 @@ static void summary_complete(const NLSemanticContext *c, size_t function)
     if (!s->unused && s->effects.unknown)
         s->unused = "an effect has no name";
     s->collected = true;
-    if (c->summaries->lines)
+    premises_end(c, s);
+    if (c->summaries->lines && !c->summaries->weakened)
         summary_write(c->summaries->lines, c, f, s);
     if (!summary_body(c, f, s))
         c->summaries->failed = true;
@@ -1258,6 +1315,14 @@ typedef struct {
     Lent lent;
     NLValueId values[NL_SEMANTIC_MAX_PARAMETERS];
     NLValueId *before; /* what each place held */
+    FILE *premises;    /* written before the call */
+    /* Of a call inside of a definition (carried_premise_internal.h). */
+    bool inside, unreached;
+    Premise *carried, *earlier;
+    size_t carried_count, earlier_count;
+    const char *carries; /* why not, or NULL */
+    bool *touched, *lived;
+    bool opens; /* they do not all hold */
     size_t places, since;
     size_t confirmed;
     SummaryReasons wrong; /* the check of the body says something else */
@@ -1388,6 +1453,17 @@ static const char *summary_refuses(const Check *check, const NLFunctionEntry *f,
     return refused;
 }
 
+/* The line and the column in the input of a byte of a body. */
+static void position_write(const NLSummaries *all, const char *name,
+                           const NLFunctionBody *body, size_t byte)
+{
+    size_t line, column;
+    if (nl_source_position(all->source, body->start + byte, &line, &column))
+        fprintf(all->lines, ",\"%s\":\"%zu:%zu\"", name, line, column);
+}
+
+#include "carried_premise_internal.h"
+
 static void summary_call_begin(Check *check, NLCheckedNodeId id,
                                const NLFunctionEntry *f,
                                const NLCheckedNodeId *arguments,
@@ -1415,6 +1491,7 @@ static void summary_call_begin(Check *check, NLCheckedNodeId id,
     FunctionSummary *const s = summary_of(all, function);
     if (!s)
         return;
+    call_premises(check, f, s, call, span);
     const char *const unused = s->unused      ? s->unused
                                : s->collected ? NULL
                                               : summary_unused(c, f);
@@ -1849,15 +1926,6 @@ static const char *call_opened(const NLSummaries *all, size_t function,
                                          : all->opened_all;
 }
 
-/* The line and the column in the input of a byte of a body. */
-static void position_write(const NLSummaries *all, const char *name,
-                           const NLFunctionBody *body, size_t byte)
-{
-    size_t line, column;
-    if (nl_source_position(all->source, body->start + byte, &line, &column))
-        fprintf(all->lines, ",\"%s\":\"%zu:%zu\"", name, line, column);
-}
-
 /* What decides a definition, and why it is not the summaries alone. The
  * function that it calls without a summary is at the given byte, if any. */
 static void definition_write(NLSummaries *all, const NLFunctionEntry *f,
@@ -1895,13 +1963,18 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
         call->function ? summary_of(all, call->function) : NULL;
     const FunctionSummary *const never = s ? NULL : summary_of(all, n.function);
     const char *const code = check->diagnostic.diagnostic.code;
-    if (passed)
-        compare_storage(check, f, call, s ? &s->effects : NULL);
+    /* A loop that makes an owner anew forgets what is in it, and that is no
+     * effect. Only a function that takes one does so, and nobody uses its
+     * summary. */
+    if (passed && s)
+        compare_storage(check, f, call, &s->effects);
     if (s && passed) {
         compare_call(check, &n, f, s, call);
-    } else if (passed && never && never->unused && n.result_count == 1 &&
-               !call->lent.failed && arguments_apart(c, f, &call->lent)) {
-        /* No caller goes by it, but what it says has to be true. */
+    } else if (passed && never && never->unused && !call->opens &&
+               n.result_count == 1 && !call->lent.failed &&
+               arguments_apart(c, f, &call->lent)) {
+        /* No caller goes by it, but what it says has to be true where its
+         * premises hold. */
         compare_relations(check, f, call, &never->relations,
                           n.results[0].value);
     } else if (s && (check->status == NL_CHECK_RESOURCE_LIMIT ||
@@ -1942,6 +2015,14 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
                        all->asked[caller - 1].at);
     reason_write(all->lines, "not_compared", call->skipped);
     fprintf(all->lines, ",\"confirmed\":%zu", call->confirmed);
+    if (call->premises) {
+        rewind(call->premises);
+        for (int b; (b = fgetc(call->premises)) != EOF;)
+            fputc(b, all->lines);
+        fclose(call->premises);
+        if (!passed)
+            reason_write(all->lines, "refused", code);
+    }
     if (call->denied)
         reason_write(all->lines, "denied", call->denied);
     if (call->wrong.count)

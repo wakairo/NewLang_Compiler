@@ -7499,7 +7499,10 @@ static int compile_unit(const char *path, const NLSource *source,
             break;
         }
         /* An entry can be refused where every definition passes by the
-         * summaries. The check with the bodies then tells the place in them. */
+         * summaries. The check with the bodies then tells the place in them.
+         * An audit walks every body, and some prove less than the summaries.
+         * So the answer is what the check without the audit says. */
+        NLSummaries *const audited = readings[i].summaries;
         for (bool again = true; again;) {
             diagnostics = stages[i].stream;
             kept_refusal = &refusals[i];
@@ -7508,9 +7511,11 @@ static int compile_unit(const char *path, const NLSource *source,
                                    library, assume_contracts, &readings[i]);
             diagnostics = NULL;
             kept_refusal = NULL;
-            again = results[i] == CHECK_REFUSED && readings[i].defined &&
+            again = results[i] == CHECK_REFUSED &&
+                    (readings[i].defined || readings[i].summaries) &&
                     readings[i].status != NL_CHECK_OUT_OF_MEMORY &&
-                    !readings[i].with_bodies && !audit &&
+                    !readings[i].with_bodies &&
+                    !(audited && !readings[i].summaries) &&
                     close_stage(&stages[i], NULL) && open_stage(&stages[i]);
             if (again) {
                 refusals[i] = (NLRefusal){0};
@@ -7519,10 +7524,11 @@ static int compile_unit(const char *path, const NLSource *source,
                 readings[i] =
                     (UnitReading){.source = source,
                                   .ordinary = i == 1,
-                                  .with_bodies = true,
+                                  .with_bodies = !audited,
                                   .definition_trace = definition_trace};
             }
         }
+        readings[i].summaries = audited;
         const NLCheckStatus status = readings[i].status;
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||

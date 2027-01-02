@@ -26,13 +26,15 @@ set_property(CACHE NEWLANG_SUMMARY_RETURN PROPERTY STRINGS never needed always)
 set(NEWLANG_SUMMARY_ENTRIES "needed" CACHE STRING
     "never, needed or always: when the entries and the C go by the summaries first (#2596)")
 set_property(CACHE NEWLANG_SUMMARY_ENTRIES PROPERTY STRINGS never needed always)
+option(NEWLANG_PREMISE_BREAKABLE "ON for a test only: NEWLANG_PREMISE_WITHOUT=n leaves out one record of the audit (#2596)" OFF)
 set(NEWLANG_SANITIZER "none" CACHE STRING "none, address, or undefined")
 set_property(CACHE NEWLANG_SANITIZER PROPERTY STRINGS none address undefined)
 add_library(newlang_options INTERFACE)
 target_compile_options(newlang_options INTERFACE
     -Wall -Wextra -Wpedantic -Werror)
 target_compile_definitions(newlang_options INTERFACE
-    NL_REUSE_ANSWERS=$<BOOL:${NEWLANG_REUSE_ANSWERS}>)
+    NL_REUSE_ANSWERS=$<BOOL:${NEWLANG_REUSE_ANSWERS}>
+    $<$<BOOL:${NEWLANG_PREMISE_BREAKABLE}>:NL_PREMISE_BREAKABLE>)
 if(NOT NEWLANG_SUMMARY_RETURN MATCHES "^(never|needed|always)$")
     message(FATAL_ERROR "Unsupported NEWLANG_SUMMARY_RETURN=${NEWLANG_SUMMARY_RETURN}")
 endif()
@@ -2850,6 +2852,9 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "$<TARGET_FILE:newlangc>")
     add_test(NAME p2596_audit.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit.py"
+        "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2596_premises.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/premises.py"
         "$<TARGET_FILE:newlangc>")
     if(NEWLANG_SANITIZER STREQUAL "none")
         foreach(part RANGE 3)

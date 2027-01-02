@@ -30,6 +30,7 @@ NLCheckStatus nl_raw_clone(const NLSemanticContext *source,
         copy->regions[i] = (NLRawRegionEntry){
             .view = old->view,
             .definition_allocation = old->definition_allocation,
+            .named = old->named,
             .written_count = old->written_count};
         for (size_t j = 0; j < old->written_count; ++j)
             copy->regions[i].written[j] = old->written[j];
@@ -700,6 +701,8 @@ NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *c,
     const NLCheckStatus status = model_root_backing(c, place, &allocation);
     if (status == NL_CHECK_OK)
         c->regions[c->region_count - 1].definition_allocation = allocation;
+    if (status == NL_CHECK_OK)
+        c->regions[c->region_count - 1].named = c->places[place - 1].named;
     return status;
 }
 
@@ -826,6 +829,7 @@ void nl_raw_forget_root(NLSemanticContext *c, NLPlaceId place)
     root->current_value = 0;
     root->current_fact = 0;
     root->governing_domain = 0;
+    root->named = 0; /* it did not end */
     if (!region)
         return;
     for (size_t i = 0; i < c->value_count; ++i)

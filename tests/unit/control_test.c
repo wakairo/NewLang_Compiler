@@ -347,7 +347,7 @@ static bool origins(void)
     CHECK(nl_semantic_seed_reference(
               f.context, "write", ref,
               (NLReferenceFacts){place, pv.incarnation, scope,
-                                 NL_PROVENANCE_VALID, true, true, 0, 0},
+                                 NL_PROVENANCE_VALID, true, true, 0, 0, 0},
               &write) == NL_CHECK_OK);
     CHECK(nl_semantic_seed_scalar(f.context, "seven",
                                   (NLScalarValue){f.copy, true, 7},
@@ -366,9 +366,10 @@ static bool origins(void)
     NLSemanticPlaceView other;
     CHECK(nl_semantic_place_view(f.context, other_place, &other));
     const NLReferenceFacts originals[] = {
-        {place, pv.incarnation, scope, NL_PROVENANCE_VALID, true, true, 0, 0},
+        {place, pv.incarnation, scope, NL_PROVENANCE_VALID, true, true, 0, 0,
+         0},
         {other_place, other.incarnation, scope, NL_PROVENANCE_VALID, true, true,
-         0, 0}};
+         0, 0, 0}};
     NLSemanticValueView may = {
         .type = ref, .reference_count = 2, .references = originals};
     CHECK(nl_sem_new_value(f.context, may, &may_ref) == NL_CHECK_OK);
