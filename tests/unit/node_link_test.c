@@ -362,34 +362,32 @@ static bool negatives(void)
 {
     NLSemanticContext *c = NULL;
     CHECK(setup(&c));
-    const char *inputs[] = {"head@payload",
-                            "head@missing",
+    const char *inputs[] = {"head@missing",
                             "p@next",
                             "loan_read(head){|r|r@next}",
-                            "loan_write(head){|w|unit}",
                             "loan_write(head@next){|w|w}",
                             "loan_write(head@next){|w|replace(w,u8(7))}",
                             "loan_write(head@next){|w|replace(w,w)}",
                             "head::next",
                             "{let Node=u8(7);Node@next;unit}"};
-    const char *codes[] = {"NODE-LINK-FIELD-PROFILE", "FIELD-UNKNOWN-FIELD",
-                           "FIELD-PROFILE",           "FIELD-PROFILE",
-                           "LOCAL-LOAN-PROFILE",      "P8-EXIT-DEPENDENCY",
-                           "P3-TYPE-MISMATCH",        "P3-TYPE-MISMATCH",
-                           "P6-SUM-QUALIFIER",        "FIELD-PROFILE"};
+    const char *codes[] = {"FIELD-UNKNOWN-FIELD", "FIELD-PROFILE",
+                           "P8-EXIT-DEPENDENCY",  "P8-EXIT-DEPENDENCY",
+                           "P3-TYPE-MISMATCH",    "P3-TYPE-MISMATCH",
+                           "P6-SUM-QUALIFIER",    "FIELD-PROFILE"};
     const NLCheckStatus statuses[] = {
-        NL_CHECK_SEMANTIC_UNSUPPORTED, NL_CHECK_SEMANTIC_ERROR,
-        NL_CHECK_SEMANTIC_UNSUPPORTED, NL_CHECK_SEMANTIC_UNSUPPORTED,
-        NL_CHECK_SEMANTIC_UNSUPPORTED, NL_CHECK_SEMANTIC_ERROR,
-        NL_CHECK_SEMANTIC_ERROR,       NL_CHECK_SEMANTIC_ERROR,
-        NL_CHECK_SEMANTIC_ERROR,       NL_CHECK_SEMANTIC_UNSUPPORTED};
+        NL_CHECK_SEMANTIC_ERROR, NL_CHECK_SEMANTIC_UNSUPPORTED,
+        NL_CHECK_SEMANTIC_ERROR, NL_CHECK_SEMANTIC_ERROR,
+        NL_CHECK_SEMANTIC_ERROR, NL_CHECK_SEMANTIC_ERROR,
+        NL_CHECK_SEMANTIC_ERROR, NL_CHECK_SEMANTIC_UNSUPPORTED};
     for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i)
         CHECK(test_rejected(c, inputs[i], TEST_SOURCE, statuses[i], codes[i]));
     CHECK(run_ok(c, "loan_write(head@next){|unused|unit}"));
+    CHECK(run_ok(c, "loan_write(head){|w|unit}"));
+    CHECK(run_ok(c, "head@payload"));
     CHECK(test_rejected(
         c, "loan_write(head@next){|w|match w{None=>{unit},Some(q)=>{unit},}}",
-        TEST_SOURCE, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-        "NODE-LINK-MATCH-PRECISION"));
+        TEST_SOURCE, NL_CHECK_SEMANTIC_UNSUPPORTED,
+        "SUM-BORROWED-MATCH-PROFILE"));
     CHECK(run_ok(c, "loan_write(head@next){|w|loan_write(head@next){|alias|"
                     "replace(alias,Option<ptr<Node>>::Some(p))}}"));
     CHECK(
@@ -406,32 +404,6 @@ static bool negatives(void)
     CHECK(test_rejected(
         c, "loan_write(head@next){|w|replace(w,Option<ptr<Cell>>::None)}",
         TEST_SOURCE, NL_CHECK_SEMANTIC_ERROR, "P3-TYPE-MISMATCH"));
-    nl_semantic_destroy(c);
-    /* The new unit join does not choose a representative arm or import Change.
-     */
-    c = NULL;
-    CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
-    const char *bad = "struct Node{next:Option<ptr<Node>>,payload:u8}"
-                      "fn main()->unit{let "
-                      "n=Node{next:Option<ptr<Node>>::None,payload:u8(1)};"
-                      "let p=loan_read(n){|r|ptr_from_ref(r)};"
-                      "let o=Option<ptr<Node>>::Some(p);match o{None=>{unit},"
-                      "Some(q)=>{loan_write(n@next){|w|replace(w,Option<ptr<"
-                      "Node>>::Some(q))};unit},};unit}";
-    NLSource *s = NULL;
-    NLSyntaxTree *t = NULL;
-    CHECK(parse_unit(bad, &s, &t));
-    const NLSyntaxTree *units[] = {t};
-    TestState before;
-    CHECK(test_state(c, &before));
-    NLFunctionUnitDiagnostic d = {0};
-    CHECK(nl_semantic_register_function_unit(c, units, 1, &d) ==
-          NL_CHECK_ANALYSIS_PRECISION_LIMIT);
-    CHECK(strcmp(d.diagnostic.diagnostic.code, "P9-CONTINUATION-PRECISION") ==
-              0 &&
-          test_unchanged(c, &before));
-    nl_syntax_tree_destroy(t);
-    nl_source_destroy(s);
     nl_semantic_destroy(c);
     return true;
 }
@@ -532,8 +504,8 @@ static bool resource(void)
     c = NULL;
     CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
     NLTypeId header;
-    CHECK(nl_recursive_header(c, "Incomplete", &header) == NL_CHECK_OK);
-    CHECK(!nl_recursive_local_type(c, header) && !nl_fixed_type(c, header));
+    CHECK(nl_link_header(c, "Incomplete", &header) == NL_CHECK_OK);
+    CHECK(!nl_fixed_type(c, header));
     nl_semantic_destroy(c);
     return true;
 }

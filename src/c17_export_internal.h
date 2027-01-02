@@ -177,10 +177,7 @@ static CopyCallAdmission export_enter(CopyCallPlan *plan, NLSemanticContext *c,
         telling = nl_summaries_tell(told, call->function, false);
     }
     const CopyCallAdmission admission =
-        plan ? copy_call_enter(plan, call->entry,
-                               nl_h_custody_entry_evidence(call->entry), true,
-                               external)
-             : COPY_CALL_READY;
+        plan ? copy_call_enter(plan, call->entry, external) : COPY_CALL_READY;
     nl_h_custody_hold(call->entry);
     return admission;
 }

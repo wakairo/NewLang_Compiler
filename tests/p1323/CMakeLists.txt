@@ -8,7 +8,4 @@ add_test(NAME p1323_negative_oom.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1323/negative.py"
     "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1323_cli_oom>"
     "${CMAKE_CURRENT_BINARY_DIR}/p1323-negative")
-add_test(NAME p1323_native.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1323/native.py" "$<TARGET_FILE:newlangc>"
-    "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/p1323-native")
-set_tests_properties(    p1323_negative_oom.integration p1323_native.integration PROPERTIES TIMEOUT 180)
+set_tests_properties(    p1323_negative_oom.integration PROPERTIES TIMEOUT 180)

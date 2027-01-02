@@ -1,5 +1,5 @@
 #include "../support/node_checked.h"
-#include "newlang/usize_addition.h"
+#include "newlang/checked.h"
 #include <stdlib.h>
 
 void *__real_malloc(size_t);
@@ -51,13 +51,6 @@ static bool exercise(const char *path)
         if (nl_checked_node_view(f, i)->kind == NL_CHECKED_USIZE_ADDITION)
             id = i;
     CHECK(id);
-    fail_at = 0;
-    index_ = 0;
-    injecting = true;
-    const bool valid = nl_checked_usize_addition_valid(f, id, NULL);
-    injecting = false;
-    CHECK(valid && index_ == 0);
-    printf("public-validator-allocations=0\n");
     node_checked_destroy(&n);
     return true;
 }

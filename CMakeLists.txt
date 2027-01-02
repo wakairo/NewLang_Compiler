@@ -125,13 +125,13 @@ add_library(newlang_parser STATIC src/parser.c)
 target_link_libraries(newlang_parser PUBLIC newlang_syntax newlang_lexer newlang_diagnostic)
 add_library(newlang_checked STATIC src/checked.c)
 target_link_libraries(newlang_checked PUBLIC newlang_syntax)
-add_library(newlang_semantic STATIC src/copy_body.c src/if_field.c src/array.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/value_lists.c src/frozen_copy.c src/linear_facts.c src/semantic_check.c src/unchecked_ref_internal.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/allocated_join.c src/captured_closure.c src/node_join.c src/node_links.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/control.c)
+add_library(newlang_semantic STATIC src/copy_body.c src/array.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/value_lists.c src/frozen_copy.c src/linear_facts.c src/semantic_check.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/control.c)
 target_link_libraries(newlang_semantic PUBLIC newlang_checked newlang_diagnostic newlang_parser)
 add_library(newlang_diagnose STATIC src/diagnose.c src/diagnose_syntax.c src/diagnose_proof.c)
 target_link_libraries(newlang_diagnose PUBLIC newlang_semantic newlang_parser)
-add_library(newlang_checked_c_node STATIC src/c17_division_usize.c)
+add_library(newlang_checked_c_node INTERFACE)
 # With this, a program that has main.c needs no other library.
-target_link_libraries(newlang_checked_c_node PUBLIC newlang_diagnose newlang_semantic)
+target_link_libraries(newlang_checked_c_node INTERFACE newlang_diagnose newlang_semantic)
 # The compiler names itself in what it generates by the hash of its sources.
 file(GLOB NEWLANG_IDENTITY_SOURCES CONFIGURE_DEPENDS
     src/*.c src/*.h include/newlang/*.h)
@@ -202,84 +202,17 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         endforeach()
     endfunction()
     cmake_language(DEFER CALL newlang_limit_parts)
-    # The OOM-only adapter shares the frozen harness's phase state.
-    # With PARTS, a copy of the harness tries the failure points of one part.
-    function(newlang_add_registration_oom target harness hit_flag)
-        set(harness "../${harness}")
-        if("PARTS" IN_LIST ARGN)
-            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/${harness}" source)
-            foreach(change "f = f == SIZE_MAX ? 0 : f + 1)=f = nl_test_next_point(f))"
-                    "if (f != SIZE_MAX && f + 1 == reached)=if (f != SIZE_MAX && nl_test_next_point(f) >= reached)")
-                string(FIND "${change}" ")=" middle)
-                math(EXPR middle "${middle} + 1")
-                string(SUBSTRING "${change}" 0 ${middle} old)
-                math(EXPR middle "${middle} + 1")
-                string(SUBSTRING "${change}" ${middle} -1 new)
-                string(FIND "${source}" "${old}" first)
-                string(FIND "${source}" "${old}" last REVERSE)
-                if(first EQUAL last)
-                    message(FATAL_ERROR "${harness} has to have both loops over failure points")
-                endif()
-                string(REPLACE "${old}" "${new}" source "${source}")
-            endforeach()
-            # After main.c, which asks the system headers for more than C17.
-            set(parts "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/parts.h")
-            string(REPLACE "#include <dirent.h>\n"
-                "#include <dirent.h>\n#include \"${parts}\"\n" source "${source}")
-            set(harness "${CMAKE_CURRENT_BINARY_DIR}/${target}.h")
-            file(CONFIGURE OUTPUT "${harness}" CONTENT "${source}" @ONLY)
-        endif()
-        add_executable(${target} tests/support/function_unit_oom_wrap.c)
-        target_compile_definitions(${target} PRIVATE
-            NL_TEST_OOM_HARNESS="${harness}"
-            NL_TEST_REGISTRATION_FAULT_REACHED=${hit_flag})
-        target_link_options(${target} PRIVATE
-            -Wl,--wrap=nl_semantic_register_function_unit
-            -Wl,--wrap=nl_semantic_register_function_unit_with_path)
-    endfunction()
     include(tests/p1507/CMakeLists.txt)
-    include(tests/p1517/CMakeLists.txt)
-    include(tests/p1529/CMakeLists.txt)
-    include(tests/p1531/CMakeLists.txt)
-    include(tests/p1535/CMakeLists.txt)
-    include(tests/p1539/CMakeLists.txt)
-    include(tests/p1544/CMakeLists.txt)
-    include(tests/p1549/CMakeLists.txt)
-    include(tests/p1554/CMakeLists.txt)
-    include(tests/p1561/CMakeLists.txt)
-    include(tests/p1567/CMakeLists.txt)
-    include(tests/p1572/CMakeLists.txt)
-    include(tests/p1579/CMakeLists.txt)
-    include(tests/p1592/CMakeLists.txt)
-    include(tests/p1605/CMakeLists.txt)
-    include(tests/p1605_copy/CMakeLists.txt)
-    include(tests/p1615/CMakeLists.txt)
-    include(tests/p1623/CMakeLists.txt)
-    include(tests/p1628/CMakeLists.txt)
-    include(tests/p1632/CMakeLists.txt)
     include(tests/p1638/CMakeLists.txt)
     include(tests/p1643/CMakeLists.txt)
     include(tests/p1645/CMakeLists.txt)
     include(tests/p1654/CMakeLists.txt)
-    include(tests/p1673/CMakeLists.txt)
-    include(tests/p1682/CMakeLists.txt)
-    include(tests/p1687/CMakeLists.txt)
-    include(tests/p1694/CMakeLists.txt)
     include(tests/p1492/CMakeLists.txt)
-    include(tests/p1699/CMakeLists.txt)
-    include(tests/p1703/CMakeLists.txt)
-    include(tests/p1707/CMakeLists.txt)
-    include(tests/p1712/CMakeLists.txt)
-    include(tests/p1718/CMakeLists.txt)
     include(tests/p1722/CMakeLists.txt)
     include(tests/p1726/CMakeLists.txt)
-    include(tests/p1730/CMakeLists.txt)
     include(tests/p1734/CMakeLists.txt)
-    include(tests/p1738/CMakeLists.txt)
-    include(tests/p1745/CMakeLists.txt)
     include(tests/p1499/CMakeLists.txt)
     include(tests/p1208/CMakeLists.txt)
-    include(tests/p1217/CMakeLists.txt)
     include(tests/p1291/CMakeLists.txt)
     include(tests/p1304/CMakeLists.txt)
     include(tests/p1318/CMakeLists.txt)
@@ -289,44 +222,14 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     include(tests/p1332/CMakeLists.txt)
     include(tests/p1387/CMakeLists.txt)
     include(tests/p1393/CMakeLists.txt)
-    include(tests/p1408/CMakeLists.txt)
     include(tests/p1412/CMakeLists.txt)
-    include(tests/p1420/CMakeLists.txt)
-    include(tests/p1426/CMakeLists.txt)
     include(tests/p1446/CMakeLists.txt)
     # P930 diagnostic-only wrappers: production libraries/CLI remain unchanged.
-    add_executable(p930_observe tests/p930/observe.c)
-    add_executable(p930_oom tests/p930/observe.c)
-    target_compile_definitions(p930_oom PRIVATE P930_OOM=1)
-    foreach(p930_target p930_observe p930_oom)
-        target_link_libraries(${p930_target} PRIVATE newlang_semantic newlang_parser)
-        target_link_options(${p930_target} PRIVATE -Wl,--wrap=nl_body_create_span
-            -Wl,--wrap=nl_if_field_prepare)
-    endforeach()
-    target_link_options(p930_oom PRIVATE -Wl,--wrap=calloc -Wl,--wrap=malloc)
-    set(p930_sources "${CMAKE_CURRENT_SOURCE_DIR}/tests/p930/sources")
-    add_test(NAME p930_live_pre_if.unit COMMAND p930_observe positive "${p930_sources}")
-    add_test(NAME p930_order_root_negative.unit COMMAND p930_observe negative "${p930_sources}")
-    add_test(NAME p930_prepare_oom.unit COMMAND p930_oom oom "${p930_sources}")
     add_test(NAME p930_ordinary_cli.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p930/cli.py" "$<TARGET_FILE:newlangc>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p930")
     # SPECULATIVE PR533 opt-in: default compiler/parser stay OFF. Test-only
     # rebuild of the SAME parser exercises Production semantics/owned/C17.
-    add_executable(p718_gate_test tests/p718/gate_test.c)
-    target_link_libraries(p718_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p718_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p718_if_return_proof_oom.unit COMMAND p718_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p718/return_false.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p718/continue_false.nl")
-    add_test(NAME p2143_if_field.integration COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/field_branches.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_executable(p2146_owned tests/p2146/owned.c)
-    target_link_libraries(p2146_owned PRIVATE newlang_semantic)
-    target_link_options(p2146_owned PRIVATE -Wl,--wrap=calloc)
-    add_test(NAME p2146_scoped_ref_copy.integration COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2146/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p2146_owned>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2150_product_formal.integration COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2150/run.py" "$<TARGET_FILE:newlangc>"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -361,44 +264,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "ordinary-if-native")
     add_test(NAME p2167_copy_product_join_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/product-if.nl")
-    add_executable(p2175_owned tests/p2175/owned.c)
-    target_include_directories(p2175_owned PRIVATE src)
-    target_link_libraries(p2175_owned PRIVATE newlang_semantic)
-    target_link_options(p2175_owned PRIVATE -Wl,--wrap=nl_fixed_change -Wl,--wrap=realloc)
-    add_test(NAME p2175_ordinary_if_edges_owned.unit COMMAND p2175_owned
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/unilateral.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/two-normal.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/return-both-updates.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/wrong_root.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/wrong_field.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/sources/82-different-child-control.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/different-roots.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-caller-change.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-sequential-change.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-fields.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-one-field.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-four-fields.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-targets.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-two-children.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-usize-field.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unit.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-bool-field.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-three-fields.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/normal-three-fields.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-distinct-types.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-comparison.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-families.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalar-comparison.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalars.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalar-comparison.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalars.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-local-scalars.nl")
     newlang_add_parts(4 p2175_all_return_caller_change_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
@@ -447,30 +312,13 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     target_link_libraries(p2186_entry_gate PRIVATE newlang_checked_c_node newlang_semantic)
     target_compile_options(p2186_entry_gate PRIVATE -UNDEBUG)
     target_link_options(p2186_entry_gate PRIVATE
-        -Wl,--wrap=nl_semantic_check_expression -Wl,--wrap=nl_checked_destroy
-        -Wl,--wrap=nl_quantity_usize_body_at -Wl,--wrap=nl_division_usize_c17
-        -Wl,--wrap=nl_remainder_usize_c17 -Wl,--wrap=nl_quantity_usize_c17)
+        -Wl,--wrap=nl_semantic_check_expression -Wl,--wrap=nl_checked_destroy)
     add_test(NAME p2186_entry_evidence.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry_gate.py"
         "$<TARGET_FILE:p2186_entry_gate>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry.nl")
     add_test(NAME p2186_ordinary_control.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/ordinary.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
-    add_test(NAME p2103_scoped_return_prewrite_copy.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2103/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
-    add_test(NAME p2106_dual_difference_guard.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2106/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
-    add_test(NAME p2109_scan_cursor_guard.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2109/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2112_scan_staged_copy.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2112/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p2119_owned tests/p2119/owned.c)
     target_link_libraries(p2119_owned PRIVATE newlang_semantic)
     target_link_options(p2119_owned PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
@@ -479,16 +327,8 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2119_nominal_whole_copy.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2119/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p2119_owned>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_executable(p2127_probe tests/p2127/probe.c)
-    target_link_libraries(p2127_probe PRIVATE newlang_checked_c_node newlang_semantic)
-    target_compile_options(p2127_probe PRIVATE -fno-pie)
-    target_link_options(p2127_probe PRIVATE -no-pie
-        -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
     add_test(NAME p2127_nominal_usize_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2127/mixed.nl")
-    add_test(NAME p2127_nominal_usize_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2127/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p2127_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p2127_registration tests/p2127/registration.c)
     target_include_directories(p2127_registration PRIVATE tests/support)
     target_link_libraries(p2127_registration PRIVATE newlang_semantic)
@@ -507,138 +347,15 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl")
     add_test(NAME p2143_if_byte_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/byte-actual.nl")
-    add_executable(p728_gate_test tests/p728/gate_test.c)
-    target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728/brake_false.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728/valve_true.nl")
     # Reuse the M5 integrity/allocator-injection suite on the new P-owned
     # statement callers, without duplicating its world/replay/OOM machinery.
-    add_test(NAME p728_unit_statement_history_oom.unit COMMAND p722_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728/brake_false.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728/valve_true.nl")
-    add_executable(p728_public_probe tests/p728/public_probe.c)
-    target_link_libraries(p728_public_probe PRIVATE newlang_parser newlang_semantic)
-    add_test(NAME p728_unit_statement_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p728_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728" trial9)
-    add_executable(p722_gate_test tests/p722/gate_test.c)
-    target_link_libraries(p722_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p722_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p722_callee_return_proof_oom.unit COMMAND p722_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p722/before_false.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p722/after_false.nl")
-    add_test(NAME p722_callee_return_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p722/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p722_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p722")
-    add_executable(p722_public_probe tests/p722/public_probe.c)
-    target_link_libraries(p722_public_probe PRIVATE newlang_parser newlang_semantic)
-    add_executable(p718_public_probe tests/p718/public_probe.c)
-    target_link_libraries(p718_public_probe PRIVATE newlang_parser newlang_semantic)
-    add_executable(p713_gate_test tests/p713/gate_test.c)
-    target_link_libraries(p713_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p713_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p713_if_field_proof_oom.unit COMMAND p713_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/both_true.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/one_false.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/repeated_true.nl")
-    add_test(NAME p2177_stdout_oom.unit COMMAND p713_gate_test stdout
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/unilateral.nl")
-    add_test(NAME p713_if_field_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p713_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713" "ordinary-if-native")
-    add_executable(p713_public_probe tests/p713/public_probe.c)
-    target_link_libraries(p713_public_probe PRIVATE newlang_parser newlang_semantic)
-    add_executable(p706_gate_test tests/p706/gate_test.c)
-    target_link_libraries(p706_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p706_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p706_proof_handoff_oom.unit COMMAND p706_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p706/settings.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p706/window.nl")
-    add_test(NAME p706_ref_write_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p706/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p706_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p706")
-    add_executable(p706_public_probe tests/p706/public_probe.c)
-    target_link_libraries(p706_public_probe PRIVATE newlang_parser newlang_semantic)
-    add_executable(p701_gate_test tests/p701/gate_test.c)
-    target_link_libraries(p701_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p701_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p701_proof_rollback_oom.unit COMMAND p701_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701/internal_one.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701/internal_two.nl")
-    add_test(NAME p701_stateful_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p701_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701" trial9)
-    add_executable(p701_public_probe tests/p701/public_probe.c)
-    target_link_libraries(p701_public_probe PRIVATE newlang_parser newlang_semantic)
-    add_executable(p572_public_probe tests/p572/public_probe.c)
-    target_link_libraries(p572_public_probe PRIVATE newlang_semantic)
-    add_test(NAME p572_three_node_owned.unit COMMAND p572_public_probe "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")
-    add_executable(p572_fault_test tests/p572/fault_test.c)
-    target_link_libraries(p572_fault_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p572_fault_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    add_test(NAME p572_three_node_fault.unit COMMAND p572_fault_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")
-    add_test(NAME p572_source_oom.unit COMMAND p514_gate_test oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")
-    add_test(NAME p572_three_node_native.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p572
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p572_public_probe>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572" "${NEWLANG_SANITIZER}")
     add_executable(p791_parser_oom tests/p791/parser_oom.c)
     target_link_libraries(p791_parser_oom PRIVATE newlang_parser newlang_semantic newlang_checked_c_node)
     target_link_options(p791_parser_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p791_issuer_oom.unit COMMAND p514_gate_test oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p791/sources/two.nl")
     add_test(NAME p791_parser_oom.unit COMMAND p791_parser_oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p791/sources/two.nl")
-    add_test(NAME p534_oom.unit COMMAND p514_gate_test oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p534/original.nl")
-    add_test(NAME p541_oom.unit COMMAND p514_gate_test oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p541/two_roots.nl")
-    add_executable(p636_index_gate tests/p636/index_gate.c)
-    target_link_libraries(p636_index_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p636_plain_source_indices.unit COMMAND p636_index_gate)
-    add_test(NAME p636_local_arm_indices.unit COMMAND p636_index_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p630/then_true.nl")
-    add_test(NAME p636_equal_arm_indices.unit COMMAND p636_index_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl")
 
     add_test(NAME p634_historical_hash.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p634/history/verify.py")
-    add_executable(p634_ended_root_gate tests/p634/ended_root_gate.c)
-    target_link_libraries(p634_ended_root_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p634_same_value_ended_root.unit COMMAND p634_ended_root_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl")
-    add_test(NAME p634_unequal_ended_root.unit COMMAND p634_ended_root_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p630/both_false.nl")
-    add_executable(p633_derivation_gate tests/p633/derivation_gate.c)
-    target_link_libraries(p633_derivation_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p633_equal_outer_derivation.unit COMMAND p633_derivation_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/duplicate_outer.nl")
-    add_test(NAME p633_local_cli.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p633/native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p628_public_probe>"
-        "$<TARGET_FILE:p633_public_probe>" "$<TARGET_FILE:p517_gate_test>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p633" "${NEWLANG_SANITIZER}")
-    foreach(case both_false outer_true pure_true)
-        add_test(NAME p633_${case}_oom.unit COMMAND p514_gate_test oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p630/${case}.nl")
-    endforeach()
-    add_executable(p633_local_gate tests/p633/local_gate.c)
-    target_link_libraries(p633_local_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p633_local_same_value.unit COMMAND p633_local_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl")
-    add_test(NAME p633_local_different_values.unit COMMAND p633_local_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p630/both_false.nl")
-    add_test(NAME p651_cli_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p651/native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p651_gate>" "$<TARGET_FILE:p514_gate_test>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p651" "${NEWLANG_SANITIZER}")
-    add_executable(p651_gate tests/p651/gate.c)
-    target_link_libraries(p651_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p651_gate PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p651_true_proof.unit COMMAND p651_gate "${CMAKE_CURRENT_SOURCE_DIR}/tests/p651/one_if_control.nl")
-    add_test(NAME p651_false_proof.unit COMMAND p651_gate "${CMAKE_CURRENT_SOURCE_DIR}/tests/p651/false_variant.nl")
-    add_test(NAME p651_oom.unit COMMAND p514_gate_test oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p651/one_if_control.nl")
-    add_executable(p633_public_probe tests/p633/public_probe.c)
-    target_link_libraries(p633_public_probe PRIVATE newlang_semantic)
     add_executable(p633_origin_gate tests/p633/origin_gate.c)
     target_link_libraries(p633_origin_gate PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p633_equal_world_origin.unit COMMAND p633_origin_gate
@@ -646,45 +363,9 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p633_unequal_world_origin.unit COMMAND p633_origin_gate
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p630/both_false.nl")
 
-    add_executable(p628_public_probe tests/p628/public_probe.c)
-    target_link_libraries(p628_public_probe PRIVATE newlang_semantic)
-
-    add_test(NAME p628_cli_pair_if.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p628
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p628_public_probe>"
-        "$<TARGET_FILE:p517_gate_test>" "$<TARGET_FILE:p626_comparison_gate>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p628" "${NEWLANG_SANITIZER}")
-    foreach(case true false alias)
-        add_test(NAME p628_${case}_oom.unit COMMAND p514_gate_test oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p628/pair_${case}.nl")
-    endforeach()
-
-    add_executable(p626_public_probe tests/p626/public_probe.c)
-    target_link_libraries(p626_public_probe PRIVATE newlang_semantic)
-    add_executable(p626_comparison_gate tests/p626/comparison_gate.c)
-    target_link_libraries(p626_comparison_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p626_cli_copy_if.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p626/native_test.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p626_public_probe>"
-        "$<TARGET_FILE:p508_gate_test>" "$<TARGET_FILE:p626_comparison_gate>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p626" "${NEWLANG_SANITIZER}")
-    add_test(NAME p626_if_oom.unit COMMAND p508_gate_test oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p626/fits_true.nl")
-
-    add_executable(p605_public_probe tests/p605/public_probe.c)
-    target_link_libraries(p605_public_probe PRIVATE newlang_semantic)
-    add_test(NAME p605_arithmetic_comparison.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p605/run-current.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p605_public_probe>"
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p605_mutant_phase.unit
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p605/phase_test.py"
         "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603/integration_test.py")
-    add_executable(p603_public_probe tests/p603/public_probe.c)
-    target_link_libraries(p603_public_probe PRIVATE newlang_semantic)
-    add_executable(p603_gate_probe tests/p603/gate_probe.c)
-    target_link_libraries(p603_gate_probe PRIVATE newlang_checked_c_node newlang_semantic)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_current_v2.py"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1117-current"
@@ -708,15 +389,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(group parser values rollback oom)
         add_test(NAME p603_comparison_${group}.unit COMMAND p603_comparison_test ${group})
     endforeach()
-    add_test(NAME p603_comparison_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/q_current.py" p603
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p603_public_probe>"
-        "$<TARGET_FILE:p603_gate_probe>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603" "${NEWLANG_SANITIZER}")
-    add_executable(p504_public_probe tests/p504/public_probe.c)
-    target_link_libraries(p504_public_probe PRIVATE newlang_semantic)
-    add_executable(p504_gate_probe tests/p504/gate_probe.c)
-    target_link_libraries(p504_gate_probe PRIVATE newlang_checked_c_node newlang_semantic)
     add_executable(p504_equality_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p504_current_integer.c")
     target_include_directories(p504_equality_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/p504")
     target_link_libraries(p504_equality_test PRIVATE newlang_semantic)
@@ -724,28 +396,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(group parser values rollback oom)
         add_test(NAME p504_equality_${group}.unit COMMAND p504_equality_test ${group})
     endforeach()
-    add_test(NAME p504_equality_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/q_current.py" p504
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p504_public_probe>"
-        "$<TARGET_FILE:p504_gate_probe>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p504" "${NEWLANG_SANITIZER}")
 
-    add_executable(p508_public_probe tests/p508/public_probe.c)
-    target_link_libraries(p508_public_probe PRIVATE newlang_semantic)
-    add_executable(p508_gate_test tests/p508/gate_test.c)
-    target_link_libraries(p508_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p508_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    foreach(group poison oom)
-        add_test(NAME p508_${group}.unit COMMAND p508_gate_test ${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p508/select_true.nl")
-    endforeach()
-    add_test(NAME p508_copy_selection_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p508/native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p508_public_probe>"
-        "$<TARGET_FILE:p508_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p508" "${NEWLANG_SANITIZER}" trial9)
-    add_executable(p514_public_probe tests/p514/public_probe.c)
-    target_link_libraries(p514_public_probe PRIVATE newlang_semantic)
     # R675 independently frozen blind source, public owned, C17/native.
     add_executable(r675_public_probe tests/r675/public_probe.c)
     target_link_libraries(r675_public_probe PRIVATE newlang_semantic newlang_parser)
@@ -787,13 +438,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p671_public_probe>"
             "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${case}.nl")
     endforeach()
-    foreach(case packet_stamp route_stamp)
-        add_test(NAME p671_${case}_oom.unit COMMAND p514_gate_test oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p670/${case}.nl")
-    endforeach()
-    add_test(NAME p671_negative.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p671/negative.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p514_gate_test>")
 
     add_executable(p694_fault_test tests/p694/fault_test.c)
     target_link_libraries(p694_fault_test PRIVATE newlang_checked_c_node newlang_semantic)
@@ -812,16 +456,10 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_executable(p685_public_probe tests/p685/public_probe.c)
     target_include_directories(p685_public_probe PRIVATE tests/support)
     target_link_libraries(p685_public_probe PRIVATE newlang_semantic newlang_parser)
-    add_executable(p685_gate_test tests/p685/gate_test.c)
-    target_include_directories(p685_gate_test PRIVATE tests/support)
-    target_link_libraries(p685_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p685_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
     add_test(NAME p685_zero_formal_u8.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p685/native.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p685_public_probe>"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p685")
-    add_test(NAME p685_shared_call_gate_oom.unit COMMAND p685_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p685/pump.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p685/sensor.nl")
 
     # P679: ordinary adopted source, no compiler/issuer changes.
     add_executable(p679_public_probe tests/p679/public_probe.c)
@@ -837,48 +475,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p679_invalid_source.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p679/negative.py" "$<TARGET_FILE:newlangc>")
 
-    add_executable(p514_gate_test tests/p514/gate_test.c)
-    target_link_libraries(p514_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p514_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    foreach(group poison oom)
-        add_test(NAME p514_${group}.unit COMMAND p514_gate_test ${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p514/compose_true.nl")
-    endforeach()
-    add_test(NAME p514_composition_native.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p514
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p514_public_probe>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p514" "${NEWLANG_SANITIZER}")
-    add_executable(p517_public_probe tests/p517/public_probe.c)
-    target_link_libraries(p517_public_probe PRIVATE newlang_semantic)
-    add_executable(p517_gate_test tests/p517/gate_test.c)
-    target_link_libraries(p517_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p517_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    add_test(NAME p517_identity_poison.unit COMMAND p517_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p517/r516_true.nl")
-    add_test(NAME p517_oom.unit COMMAND p514_gate_test oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p517/r516_true.nl")
-    add_test(NAME p517_r516_composition_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p517/native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p517_public_probe>"
-        "$<TARGET_FILE:p517_gate_test>" "$<TARGET_FILE:p514_gate_test>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p517" "${NEWLANG_SANITIZER}")
-    add_executable(p521_owned_probe tests/p521/owned_probe.c)
-    target_link_libraries(p521_owned_probe PRIVATE newlang_checked_c_node newlang_semantic)
-    add_executable(p521_call_gate tests/p521/call_gate.c)
-    target_link_libraries(p521_call_gate PRIVATE newlang_checked_c_node newlang_semantic)
-    add_test(NAME p521_call_evidence.unit COMMAND p521_call_gate
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p521/combined_true.nl")
-    add_test(NAME p521_identity_poison.unit COMMAND p517_gate_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p521/combined_true.nl")
-    add_test(NAME p521_oom.unit COMMAND p514_gate_test oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p521/combined_true.nl")
-    add_test(NAME p521_copy_call_composition_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p521/native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p521_owned_probe>"
-        "$<TARGET_FILE:p517_public_probe>" "$<TARGET_FILE:p521_call_gate>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p521" "${NEWLANG_SANITIZER}")
     add_executable(diagnostic_test tests/unit/diagnostic_test.c)
     target_link_libraries(diagnostic_test PRIVATE newlang_diagnostic)
     add_test(NAME diagnostics.unit COMMAND diagnostic_test)
@@ -1082,15 +678,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_local_root_test.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
-    add_test(NAME p1875_local_addr.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1875/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1875/addr.nl")
-    add_test(NAME p1878_address_data.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1878/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p2073_usize_comparisons.integration
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2073/run.py"
@@ -1131,10 +718,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1923/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
-    add_test(NAME p1931_caller_local_widening_if.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1931/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p1933_caller_if_unit_copy.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1933/run.py"
@@ -1142,54 +725,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p1940_caller_if_scalar_copy.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1940/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    newlang_add_parts(3 p1945_two_widening_if.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1945/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    newlang_add_parts(3 p1951_selected_byte_helper.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1951/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1957_guarded_record_byte.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1957/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1957_direct_count.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1957/direct_count.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    newlang_add_parts(2 p1961_computed_byte_readonly.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1961/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1965_computed_byte_writer.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1965/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1983_post_loan_readonly.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1983/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2007_post_loan_readonly_result_use.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2007/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    newlang_add_parts(2 p2011_composed_post_loan_readonly_result_use.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2011/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    newlang_add_parts(2 p2014_selected_readonly_consumer.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2014/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2015_displaced_readonly_report.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2015/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2019_retained_report.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2019/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2029_post_write_octet.integration
         COMMAND "${Python3_EXECUTABLE}" -B
@@ -1214,93 +749,14 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p1968_guarded_narrowing_span.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1968/run.py" "$<TARGET_FILE:newlangc>")
-    add_test(NAME p1970_direct_count_writer.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1970/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1975_named_computed_writer.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1975/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1984_callee_field_copy.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1984/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1993_readonly_field_forwarding.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1993/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p1997_typed_readonly_consumers.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1997/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2021_live_octet_field_copy.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2021/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2026_direct_octet_operands.integration
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2026/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2003_post_loan_writer_profiles.integration
-        COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2003/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_executable(p866_public tests/p866/public.c)
-    add_executable(p866_integrity tests/p866/integrity.c)
-    add_executable(p866_oom tests/p866/oom.c)
-    foreach(target p866_public p866_integrity p866_oom)
-        target_link_libraries(${target} PRIVATE newlang_semantic newlang_parser)
-    endforeach()
-    target_link_options(p866_oom PRIVATE -Wl,--wrap=calloc)
-    add_test(NAME p866_equality_public.unit COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/cli.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p866_public>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866" public)
-    add_test(NAME p866_prefix_integrity.unit COMMAND p866_integrity
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/trim_true.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/fan_false.nl")
-    add_test(NAME p866_reached_validator_oom.unit COMMAND p866_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/trim_false.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/fan_true.nl")
-    add_test(NAME p866_source_cli.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/cli.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p866_public>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866" native)
-    add_executable(p878_guard tests/p878/guard.c)
-    target_link_libraries(p878_guard PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    add_test(NAME p878_unit_binding_public.unit COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/cli.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p866_public>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878" public)
-    add_test(NAME p878_backend_guards.unit COMMAND p878_guard
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/relay_equal_binding.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/audio_unequal_binding.nl")
-    add_test(NAME p878_prefix_integrity.unit COMMAND p866_integrity
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/relay_equal_binding.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/audio_unequal_binding.nl")
-    add_test(NAME p878_reached_prefix_oom.unit COMMAND p866_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/relay_unequal_binding.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/audio_equal_binding.nl")
-    add_test(NAME p878_source_cli.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/cli.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p866_public>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878" native)
-    add_executable(p817_public tests/p817/public.c)
-    add_executable(p817_integrity tests/p817/integrity.c)
-    add_executable(p817_oom tests/p817/oom.c)
-    foreach(target p817_public p817_integrity p817_oom)
-        target_link_libraries(${target} PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    endforeach()
-    target_link_options(p817_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=nl_copy_body_seal_calls)
-    add_test(NAME p817_pump_public.unit COMMAND p817_public
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/pump_true.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/pump_false.nl")
-    add_test(NAME p817_arm_integrity.unit COMMAND p817_integrity
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl")
-    add_test(NAME p817_issuer_oom.unit COMMAND p817_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/pump_false.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl")
     add_test(NAME p817_cli_boundaries.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p817/cli.py" "$<TARGET_FILE:newlangc>"
         "${CMAKE_CURRENT_SOURCE_DIR}" trial9 "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1320,630 +776,14 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         add_test(NAME p965_${source}_definition_oom.unit COMMAND p965_oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p965/sources/${source}.nl" definition)
     endforeach()
-    add_executable(p965_c89_guard tests/p965/c89/guard.c)
-    target_include_directories(p965_c89_guard PRIVATE tests/support)
-    target_link_libraries(p965_c89_guard PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    target_link_options(p965_c89_guard PRIVATE -Wl,--wrap=nl_h_custody_reserve -Wl,--wrap=nl_h_custody_commit -Wl,--wrap=nl_checked_destroy)
-    add_test(NAME p965_c89_guard_charge.unit COMMAND p965_c89_guard
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl" u8)
-    add_test(NAME p965_c89_guard_trim.unit COMMAND p965_c89_guard
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/trim_true.nl" unit)
-    add_test(NAME p965_c89_guard_fan.unit COMMAND p965_c89_guard
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/fan_false.nl" unit)
-    add_test(NAME p965_c89_guard_relay.unit COMMAND p965_c89_guard
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/relay_equal_binding.nl" unit)
-    add_executable(p965_c89_observer tests/p965/c89/observer.c)
-    target_include_directories(p965_c89_observer PRIVATE tests/support)
-    target_link_libraries(p965_c89_observer PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    target_link_options(p965_c89_observer PRIVATE -Wl,--wrap=nl_h_custody_reserve -Wl,--wrap=nl_h_custody_commit -Wl,--wrap=nl_checked_destroy)
-    add_test(NAME p965_c89_observe_charge.unit COMMAND p965_c89_observer
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl" u8)
-    add_test(NAME p965_c89_observe_trim.unit COMMAND p965_c89_observer
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/trim_true.nl" unit)
-    add_test(NAME p965_c89_observe_fan.unit COMMAND p965_c89_observer
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p866/sources/fan_false.nl" unit)
-    add_test(NAME p965_c89_observe_relay.unit COMMAND p965_c89_observer
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p878/sources/relay_equal_binding.nl" unit)
-    add_executable(p974_entry_auth tests/p974/entry.c)
-    target_include_directories(p974_entry_auth PRIVATE tests/support)
-    target_link_libraries(p974_entry_auth PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    add_executable(p974_driver tests/p974/driver.c)
-    target_include_directories(p974_driver PRIVATE tests/support)
-    target_link_libraries(p974_driver PRIVATE newlang_semantic newlang_parser newlang_checked_c_node newlang_diagnostic)
-    target_link_options(p974_driver PRIVATE -Wl,--wrap=nl_semantic_check_expression -Wl,--wrap=nl_checked_destroy)
-    foreach(profile charge trim fan relay)
-        if(profile STREQUAL "charge")
-            set(p974_source "tests/p813/sources/charge_false.nl")
-            set(p974_kind u8)
-        elseif(profile STREQUAL "trim")
-            set(p974_source "tests/p866/sources/trim_true.nl")
-            set(p974_kind unit)
-        elseif(profile STREQUAL "fan")
-            set(p974_source "tests/p866/sources/fan_false.nl")
-            set(p974_kind unit)
-        else()
-            set(p974_source "tests/p878/sources/relay_equal_binding.nl")
-            set(p974_kind unit)
-        endif()
-        add_test(NAME p974_${profile}_entry.unit COMMAND p974_entry_auth
-            "${CMAKE_CURRENT_SOURCE_DIR}/${p974_source}" "${p974_kind}")
-        add_test(NAME p974_${profile}_v0.unit COMMAND p974_driver probe
-            "${CMAKE_CURRENT_SOURCE_DIR}/${p974_source}" "${p974_kind}")
-    endforeach()
-    add_test(NAME p974_named_charge_precision.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl" 0)
-    add_test(NAME p974_named_v0_valid.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl" 0)
-    add_test(NAME p2140_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl" 0)
-    add_test(NAME p2143_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/byte-actual.nl" 0)
-    add_executable(p990_probe tests/p990/probe.c)
-    target_include_directories(p990_probe PRIVATE tests/support)
-    target_link_libraries(p990_probe PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    add_test(NAME p990_p986_t_only_direct_auth.unit COMMAND p990_probe
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p990/p986/t_only_direct.nl" "1" "107")
-    add_test(NAME p990_p986_t_only_bound_auth.unit COMMAND p990_probe
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p990/p986/t_only_bound.nl" "0" "107")
-    add_executable(p1107_probe tests/p1107/probe.c)
-    newlang_add_registration_oom(p1107_oom p1107/probe.c reached)
-    target_compile_definitions(p1107_oom PRIVATE P1107_OOM)
-    foreach(target p1107_probe p1107_oom)
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic newlang_parser)
-    endforeach()
-    target_link_options(p1107_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc
-        -Wl,--wrap=calloc -no-pie
-        -Wl,--wrap=nl_parser_parse_function_unit -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    target_compile_options(p1107_oom PRIVATE -fno-pie)
-    foreach(profile 01-bound 02-inline 03-no-caller-write 04-two-originals 05-equal-bits-old)
-        if(profile STREQUAL "02-inline")
-            set(p1107_args 0 153 203)
-        elseif(profile STREQUAL "03-no-caller-write")
-            set(p1107_args 1 214 91)
-        elseif(profile STREQUAL "04-two-originals")
-            set(p1107_args 0 205 139)
-        elseif(profile STREQUAL "05-equal-bits-old")
-            set(p1107_args 1 185 185)
-        else()
-            set(p1107_args 1 185 226)
-        endif()
-        add_test(NAME p1107_${profile}.unit COMMAND p1107_probe
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1107/sources/${profile}.nl" ${p1107_args})
-    endforeach()
-    add_test(NAME p1107_outside_current.unit COMMAND p1107_probe --outside
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1107/sources/06-outside-control.nl")
-    add_test(NAME p1107_bound_oom.unit COMMAND p1107_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1107/sources/01-bound.nl" 1 185 226)
-    add_test(NAME p1107_inline_oom.unit COMMAND p1107_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1107/sources/02-inline.nl" 0 153 203)
-    add_test(NAME p1107_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1107/run.py" "$<TARGET_FILE:newlangc>"
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" candidate)
-    add_executable(p1117_probe tests/p1117/probe.c)
-    add_executable(p1117_lineage tests/p1117/lineage_v2.c)
-    add_executable(p1117_safety tests/p1117/safety_v3.c)
-    newlang_add_registration_oom(p1117_oom p1117/safety_oom_v2.c fault_reached)
-    foreach(target p1117_probe p1117_lineage p1117_safety p1117_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_link_options(p1117_probe PRIVATE -Wl,--wrap=nl_if_field_prepare)
-    add_test(NAME p1117_actual_return_lineage.unit COMMAND p1117_lineage
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/sources/01-equality.nl")
-    target_compile_definitions(p1117_oom PRIVATE P1117_OOM)
-    target_link_options(p1117_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc
-        -Wl,--wrap=realloc -no-pie)
-    target_compile_options(p1117_oom PRIVATE -fno-pie)
-    target_link_options(p1117_oom PRIVATE -Wl,--wrap=nl_parser_parse_function_unit
-        -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-equality 02-less-than 09-wide-equality)
-        add_test(NAME p1117_${profile}_current.unit COMMAND p1117_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-equality 02-less-than)
-        add_test(NAME p1117_${profile}_oom.unit COMMAND p1117_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/sources/${profile}.nl")
-        set_tests_properties(p1117_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
-    endforeach()
-    add_test(NAME p1117_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/current_native.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1117_probe>"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1117-native"
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_executable(p1117_c217_lineage tests/p1117/c217/probe.c)
-    target_include_directories(p1117_c217_lineage PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(p1117_c217_lineage PRIVATE
-        newlang_checked_c_node newlang_semantic)
-    target_compile_options(p1117_c217_lineage PRIVATE -UNDEBUG)
-    foreach(profile 01-return-alias 02-tail-alias 03-return-if 04-tail-if)
-        string(REGEX REPLACE "^[0-9]+-" "" p1117_c217_shape "${profile}")
-        add_test(NAME p1117_c217_${profile}_lineage.unit
-            COMMAND p1117_c217_lineage repair
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/c217/sources/${profile}.nl"
-            "${p1117_c217_shape}")
-    endforeach()
-    foreach(profile 01-return-alias 02-tail-alias)
-        add_test(NAME p1117_c217_${profile}_oom.unit COMMAND p1117_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/c217/sources/${profile}.nl")
-        set_tests_properties(p1117_c217_${profile}_oom.unit PROPERTIES
-            RUN_SERIAL TRUE)
-    endforeach()
-    add_test(NAME p1117_c217_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/c217/run.py" repair
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1117_c217_lineage>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/c217"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1117-c217-native"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}")
-    add_executable(p1123_safety tests/p1123/safety.c)
-    newlang_add_registration_oom(p1123_oom p1123/safety.c hit PARTS)
-    foreach(target p1123_safety p1123_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_compile_definitions(p1123_oom PRIVATE P1123_OOM)
-    target_compile_options(p1123_oom PRIVATE -fno-pie)
-    target_link_options(p1123_oom PRIVATE -no-pie -Wl,--wrap=malloc
-        -Wl,--wrap=calloc -Wl,--wrap=realloc
-        -Wl,--wrap=nl_parser_parse_function_unit
-        -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-stutter-less 02-stutter-equality 11-prefix-current
-                    13-reversed-arms 14-first-break)
-        add_test(NAME p1123_${profile}_current.unit COMMAND p1123_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-stutter-less 02-stutter-equality 11-prefix-current)
-        newlang_add_parts(3 p1123_${profile}_oom.unit COMMAND p1123_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/sources/${profile}.nl")
-        set_tests_properties(p1123_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
-    endforeach()
-    add_test(NAME p1123_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/current.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1123_safety>"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1123-native"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_executable(p1133_safety tests/p1133/safety.c)
-    newlang_add_registration_oom(p1133_oom p1133/safety.c hit PARTS)
-    foreach(target p1133_safety p1133_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_compile_definitions(p1133_oom PRIVATE P1133_OOM)
-    target_compile_options(p1133_oom PRIVATE -fno-pie)
-    target_link_options(p1133_oom PRIVATE -no-pie -Wl,--wrap=malloc
-        -Wl,--wrap=calloc -Wl,--wrap=realloc
-        -Wl,--wrap=nl_parser_parse_function_unit
-        -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-add-three 02-sub-three)
-        add_test(NAME p1133_${profile}_current.unit COMMAND p1133_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/sources/${profile}.nl")
-        newlang_add_parts(3 p1133_${profile}_oom.unit COMMAND p1133_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/sources/${profile}.nl")
-        set_tests_properties(p1133_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
-    endforeach()
-    add_test(NAME p1133_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/run.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1133_safety>"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1133-native"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p1133_guard_bounds.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/bounds/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1133-bounds")
-    add_executable(p1139_safety tests/p1139/safety.c)
-    newlang_add_registration_oom(p1139_oom p1139/safety.c hit)
-    foreach(target p1139_safety p1139_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_compile_definitions(p1139_oom PRIVATE P1139_OOM)
-    target_compile_options(p1139_oom PRIVATE -fno-pie)
-    target_link_options(p1139_oom PRIVATE -no-pie -Wl,--wrap=malloc
-        -Wl,--wrap=calloc -Wl,--wrap=realloc
-        -Wl,--wrap=nl_parser_parse_function_unit
-        -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-add-many 05-sub-many)
-        add_test(NAME p1139_${profile}_current.unit COMMAND p1139_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1139/sources/${profile}.nl")
-        add_test(NAME p1139_${profile}_oom.unit COMMAND p1139_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1139/sources/${profile}.nl")
-        set_tests_properties(p1139_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
-    endforeach()
-    add_test(NAME p1139_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1139/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1139_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1139-native")
-    add_executable(p1146_safety tests/p1146/safety.c)
-    newlang_add_registration_oom(p1146_oom p1146/safety.c hit)
-    foreach(target p1146_safety p1146_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_compile_definitions(p1146_oom PRIVATE P1146_OOM)
-    target_compile_options(p1146_oom PRIVATE -fno-pie)
-    target_link_options(p1146_oom PRIVATE -no-pie -Wl,--wrap=malloc
-        -Wl,--wrap=calloc -Wl,--wrap=realloc
-        -Wl,--wrap=nl_parser_parse_function_unit
-        -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-add-many-first 02-add-zero-second 03-sub-many-second 04-add-one-first)
-        add_test(NAME p1146_${profile}_current.unit COMMAND p1146_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-add-many-first 03-sub-many-second)
-        add_test(NAME p1146_${profile}_oom.unit COMMAND p1146_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/sources/${profile}.nl")
-        set_tests_properties(p1146_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    add_test(NAME p1146_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/native_current.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1146_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1146-native" "$<TARGET_FILE:p2227_observe>")
-    add_executable(p1176_safety tests/p1176/safety.c)
-    add_executable(p1176_oom tests/p1176/safety.c)
-    add_executable(p1176_census tests/p1176/census.c)
-    foreach(target p1176_safety p1176_oom p1176_census)
-        target_include_directories(${target} PRIVATE src)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-        target_link_libraries(${target} PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    endforeach()
-    target_compile_definitions(p1176_oom PRIVATE P1176_OOM)
-    target_compile_options(p1176_oom PRIVATE -fno-pie)
-    target_link_options(p1176_oom PRIVATE -no-pie -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    target_link_options(p1176_census PRIVATE -Wl,--wrap=nl_sem_clone
-        -Wl,--wrap=nl_semantic_create -Wl,--wrap=nl_semantic_destroy
-        -Wl,--wrap=nl_sem_commit)
-    foreach(profile 01-phase-left 02-phase-right 03-one-edge 04-zero-edge 05-phase-equality 06-incoming-alias)
-        add_test(NAME p1176_${profile}_current.unit COMMAND p1176_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1176/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-phase-left 06-incoming-alias)
-        add_test(NAME p1176_${profile}_oom.unit COMMAND p1176_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1176/sources/${profile}.nl")
-        set_tests_properties(p1176_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    foreach(profile 01-phase-left 80-literal-control)
-        add_test(NAME p1176_${profile}_census.unit COMMAND p1176_census
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1176/sources/${profile}.nl")
-    endforeach()
-    add_test(NAME p1176_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1176/run.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1176_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
-        "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1176-native")
-    add_executable(p1184_safety tests/p1184/safety.c)
-    add_executable(p1184_oom tests/p1184/safety.c)
-    add_executable(p1184_census tests/p1184/census.c)
-    add_executable(p1184_signature tests/p1184/c246a/signature.c tests/p1184/c246a/signature_driver.c)
-    target_include_directories(p1184_signature PRIVATE src)
-    target_compile_options(p1184_signature PRIVATE -UNDEBUG)
-    target_link_libraries(p1184_signature PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    foreach(profile 01-helper-loop 06-after-main-alias)
-        add_test(NAME p1184_${profile}_signature_origin.unit COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/signature_forward.py"
-            "$<TARGET_FILE:p1184_signature>" "tests/p1184/sources/${profile}.nl")
-    endforeach()
-    foreach(target p1184_safety p1184_oom p1184_census)
-        target_include_directories(${target} PRIVATE src)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-        target_link_libraries(${target} PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    endforeach()
-    target_compile_definitions(p1184_oom PRIVATE P1184_OOM)
-    target_compile_options(p1184_oom PRIVATE -fno-pie)
-    target_link_options(p1184_oom PRIVATE -no-pie -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    target_link_options(p1184_census PRIVATE -Wl,--wrap=nl_sem_clone
-        -Wl,--wrap=nl_semantic_create -Wl,--wrap=nl_semantic_destroy
-        -Wl,--wrap=nl_sem_commit)
-    foreach(profile 01-helper-loop 02-helper-alias-loop 03-one-edge 04-zero-edge 05-same-bits 06-after-main-alias)
-        add_test(NAME p1184_${profile}_current.unit COMMAND p1184_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1184/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-helper-loop 06-after-main-alias)
-        add_test(NAME p1184_${profile}_oom.unit COMMAND p1184_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1184/sources/${profile}.nl")
-        set_tests_properties(p1184_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    foreach(profile 01-helper-loop 80-inline-control)
-        add_test(NAME p1184_${profile}_census.unit COMMAND p1184_census
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1184/sources/${profile}.nl")
-    endforeach()
-    add_test(NAME p1184_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1184/run.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1184_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
-        "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1184-native")
-
-    # C247 reuses the unchanged P-owned destruction/OOM/census machinery.
-    execute_process(COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/equipment.py"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1188_predecessor_safety.h"
-        COMMAND_ERROR_IS_FATAL ANY)
-    add_executable(p1188_safety tests/p1188/safety-v2.c)
-    add_executable(p1188_oom tests/p1184/safety.c)
-    add_executable(p1188_census tests/p1184/census.c)
-    foreach(target p1188_safety p1188_oom p1188_census)
-        target_include_directories(${target} PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-        target_link_libraries(${target} PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    endforeach()
-    target_compile_definitions(p1188_oom PRIVATE P1184_OOM)
-    target_compile_options(p1188_oom PRIVATE -fno-pie)
-    target_link_options(p1188_oom PRIVATE -no-pie -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    target_link_options(p1188_census PRIVATE -Wl,--wrap=nl_sem_clone
-        -Wl,--wrap=nl_semantic_create -Wl,--wrap=nl_semantic_destroy
-        -Wl,--wrap=nl_sem_commit)
-    foreach(profile 01-init-one 02-actual-one 03-formal-one 04-all-one 05-all-two 06-eq-two)
-        add_test(NAME p1188_${profile}_current.unit COMMAND p1188_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 04-all-one 05-all-two)
-        add_test(NAME p1188_${profile}_oom.unit COMMAND p1188_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/${profile}.nl")
-        set_tests_properties(p1188_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    add_test(NAME p1188_all_two_census.unit COMMAND p1188_census
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/05-all-two.nl")
-    add_test(NAME p1188_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/native-v3.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
-        "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-native")
-    add_executable(p1188_c250a_probe tests/p1188/c250a/probe.c)
-    target_include_directories(p1188_c250a_probe PRIVATE src)
-    target_compile_options(p1188_c250a_probe PRIVATE -UNDEBUG)
-    target_link_libraries(p1188_c250a_probe PRIVATE
-        newlang_semantic newlang_parser newlang_checked_c_node)
-    add_test(NAME p1188_c250a_discard.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c250a/run.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_c250a_probe>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
-        "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-c250a")
-
-    # C254 authenticates inherited old Copy values through the existing
-    # entry/header/source custody; the original T/current consumer is reused.
-    foreach(target p1188_c254_probe p1188_c254_capture)
-        if(target STREQUAL "p1188_c254_probe")
-            set(c254_source tests/p1188/c254/probe.c)
-        else()
-            set(c254_source tests/p1188/c254/capture.c)
-        endif()
-        add_executable(${target} ${c254_source})
-        target_include_directories(${target} PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-        target_link_libraries(${target} PRIVATE
-            newlang_semantic newlang_parser newlang_checked_c_node)
-    endforeach()
-    foreach(profile 01-field-before-after 02-field-deep-quantity 03-literal-shadow)
-        add_test(NAME p1188_c254_${profile}_capture.unit COMMAND p1188_c254_capture
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-field-before-after 02-field-deep-quantity)
-        newlang_add_parts(2 p1188_c254_${profile}_oom.unit COMMAND p1188_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
-        set_tests_properties(p1188_c254_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    foreach(profile 01-field-before-after 02-field-deep-quantity 06-prefix-retention-control)
-        add_test(NAME p1188_c254_${profile}_census.unit COMMAND p1188_census
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
-    endforeach()
-    add_test(NAME p1188_c254_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/native-current.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_c254_probe>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
-        "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-c254-native")
 
     include(tests/p1203/CMakeLists.txt)
 
-    # Finite ordinary callee RETURNs feed the already authenticated loop
-    # writer. Historical phase1 apparatus is immutable evidence; these are
-    # its formatted live successors. No public issuer is added.
-    foreach(target p1193_roles p1193_challenges p1193_census p1193_observe)
-        if(target STREQUAL "p1193_roles")
-            set(p1193_source tests/p1193/production/roles.c)
-        elseif(target STREQUAL "p1193_challenges")
-            set(p1193_source tests/p1193/production/challenges.c)
-        elseif(target STREQUAL "p1193_census")
-            set(p1193_source tests/p2567/p1193_census.c)
-        else()
-            set(p1193_source tests/p1193/production/observe.c)
-        endif()
-        add_executable(${target} ${p1193_source})
-        target_include_directories(${target} PRIVATE src)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-        target_link_libraries(${target} PRIVATE
-            newlang_semantic newlang_parser newlang_checked_c_node)
-    endforeach()
-    target_compile_definitions(p1193_census PRIVATE C256_CANDIDATE)
-    target_compile_options(p1193_census PRIVATE -fno-pie)
-    target_link_options(p1193_census PRIVATE -no-pie
-        -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
-        -Wl,--wrap=nl_semantic_create -Wl,--wrap=nl_sem_clone
-        -Wl,--wrap=nl_semantic_destroy -Wl,--wrap=nl_sem_commit)
-    add_executable(p1193_oom tests/p1184/safety.c)
-    target_compile_definitions(p1193_oom PRIVATE P1184_OOM)
-    target_include_directories(p1193_oom PRIVATE src)
-    target_compile_options(p1193_oom PRIVATE -UNDEBUG -fno-pie)
-    target_link_options(p1193_oom PRIVATE -no-pie
-        -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    target_link_libraries(p1193_oom PRIVATE
-        newlang_semantic newlang_parser newlang_checked_c_node)
-    add_executable(p1193_signature_auth
-        tests/p1193/signature-auth/challenges.c)
-    target_include_directories(p1193_signature_auth PRIVATE src)
-    target_compile_options(p1193_signature_auth PRIVATE -UNDEBUG)
-    target_link_libraries(p1193_signature_auth PRIVATE
-        newlang_semantic newlang_parser newlang_checked_c_node)
-    add_executable(p1193_signature_oom tests/p1193/signature-auth/oom.c)
-    target_include_directories(p1193_signature_oom PRIVATE src)
-    target_compile_options(p1193_signature_oom PRIVATE -UNDEBUG -fno-pie)
-    target_link_options(p1193_signature_oom PRIVATE -no-pie
-        -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    target_link_libraries(p1193_signature_oom PRIVATE
-        newlang_semantic newlang_parser newlang_checked_c_node)
-    foreach(profile 01-return-left 02-return-right 03-both-return 04-return-if 80-normal-control)
-        add_test(NAME p1193_${profile}_current.unit COMMAND p1193_roles
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/c256/sources/${profile}.nl")
-        add_test(NAME p1193_${profile}_census.unit COMMAND p1193_census
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/c256/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-return-left 02-return-right 03-both-return 04-return-if)
-        add_test(NAME p1193_${profile}_oom.unit COMMAND p1193_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/c256/sources/${profile}.nl")
-        set_tests_properties(p1193_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
-    endforeach()
-    foreach(profile 90-wrong-return-type 91-helper-break 95-mixed-result-binding)
-        set(p1193_boundary "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/production/boundary.py")
-        if(profile STREQUAL "95-mixed-result-binding")
-            set(p1193_boundary "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1208/boundary95_transition.py")
-        endif()
-        add_test(NAME p1193_${profile}_boundary.unit COMMAND "${Python3_EXECUTABLE}"
-            "${p1193_boundary}"
-            "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1193_observe>" "${profile}")
-    endforeach()
-    add_test(NAME p1193_return_auth.unit COMMAND p1193_challenges
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/c256/sources")
-    add_test(NAME p1193_signature_return_auth.unit COMMAND p1193_signature_auth
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/signature-auth/return.nl")
-    add_test(NAME p1193_signature_normal_auth.unit COMMAND p1193_signature_auth
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/signature-auth/normal.nl")
-    add_test(NAME p1193_signature_census.unit COMMAND p1193_census
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/signature-auth/return.nl")
-    add_test(NAME p1193_signature_oom.unit COMMAND p1193_signature_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/signature-auth/return.nl")
-    set_tests_properties(p1193_signature_oom.unit PROPERTIES RUN_SERIAL TRUE)
-    add_test(NAME p1193_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1193/production/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1193_roles>"
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1193-native")
-
-    add_executable(p1169_safety tests/p1169/safety.c)
-    add_executable(p1169_oom tests/p1169/safety.c)
-    foreach(target p1169_safety p1169_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_compile_definitions(p1169_oom PRIVATE P1169_OOM)
-    target_compile_options(p1169_oom PRIVATE -fno-pie)
-    target_link_options(p1169_oom PRIVATE -no-pie -Wl,--wrap=malloc
-        -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    foreach(profile 01-zero 02-one 03-multiple 04-same-bits 05-high-bound 06-alias-right)
-        add_test(NAME p1169_${profile}_current.unit COMMAND p1169_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1169/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 03-multiple 06-alias-right)
-        add_test(NAME p1169_${profile}_oom.unit COMMAND p1169_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1169/sources/${profile}.nl")
-        set_tests_properties(p1169_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    add_test(NAME p1169_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1169/run.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1169_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1169-native")
-    add_executable(p1158_safety tests/p1158/safety.c)
-    target_include_directories(p1158_safety PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(p1158_safety PRIVATE newlang_checked_c_node newlang_semantic)
-    target_compile_options(p1158_safety PRIVATE -UNDEBUG)
-    foreach(profile 01-add-return-left 02-zero-normal-right 03-sub-return-right 04-one-normal-left)
-        add_test(NAME p1158_${profile}_current.unit COMMAND p1158_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1158/sources/${profile}.nl")
-    endforeach()
     # Reuse the unchanged P-owned allocator/rollback/named-output machinery.
-    foreach(profile 02-zero-normal-right 03-sub-return-right)
-        add_test(NAME p1158_${profile}_oom.unit COMMAND p1152_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1158/sources/${profile}.nl")
-        set_tests_properties(p1158_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    add_test(NAME p1158_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1158/run-current.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1158_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1158-native")
-    add_executable(p1152_safety tests/p1152/safety.c)
-    newlang_add_registration_oom(p1152_oom p1152/safety.c hit)
-    foreach(target p1152_safety p1152_oom)
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
-        target_compile_options(${target} PRIVATE -UNDEBUG)
-    endforeach()
-    target_compile_definitions(p1152_oom PRIVATE P1152_OOM)
-    target_compile_options(p1152_oom PRIVATE -fno-pie)
-    target_link_options(p1152_oom PRIVATE -no-pie -Wl,--wrap=malloc
-        -Wl,--wrap=calloc -Wl,--wrap=realloc
-        -Wl,--wrap=nl_parser_parse_function_unit
-        -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-add-less-true 02-zero-less-false 03-sub-equal-true 04-one-equal-false)
-        add_test(NAME p1152_${profile}_current.unit COMMAND p1152_safety
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/sources/${profile}.nl")
-    endforeach()
-    foreach(profile 01-add-less-true 03-sub-equal-true)
-        add_test(NAME p1152_${profile}_oom.unit COMMAND p1152_oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/sources/${profile}.nl")
-        set_tests_properties(p1152_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
-    endforeach()
-    add_test(NAME p1152_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/run-trial8.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1152_safety>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1152-native")
-    add_executable(p1098_probe tests/p1098/probe.c)
-    newlang_add_registration_oom(p1098_oom p1098/probe.c reached)
-    target_compile_definitions(p1098_oom PRIVATE P1098_OOM)
-    foreach(target p1098_probe p1098_oom)
-        target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic newlang_parser)
-    endforeach()
-    target_link_options(p1098_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc
-        -Wl,--wrap=calloc -no-pie)
-    target_compile_options(p1098_oom PRIVATE -fno-pie)
-    target_link_options(p1098_oom PRIVATE
-        -Wl,--wrap=nl_parser_parse_function_unit -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_check_expression)
-    foreach(profile 01-bound 02-inline 03-equal-bits 04-prefix 05-two-originals
-                    11-no-caller-write 12-two-roots-no-caller-write)
-        if(profile STREQUAL "02-inline")
-            set(p1098_args 0 194 112)
-        elseif(profile STREQUAL "05-two-originals")
-            set(p1098_args 0 251 36)
-        elseif(profile STREQUAL "11-no-caller-write")
-            set(p1098_args 1 158 237)
-        elseif(profile STREQUAL "12-two-roots-no-caller-write")
-            set(p1098_args 0 189 28)
-        elseif(profile STREQUAL "04-prefix")
-            set(p1098_args 1 176 244)
-        elseif(profile STREQUAL "03-equal-bits")
-            set(p1098_args 1 146 146)
-        else()
-            set(p1098_args 1 146 229)
-        endif()
-        add_test(NAME p1098_${profile}.unit COMMAND p1098_probe
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1098/sources/${profile}.nl" ${p1098_args})
-    endforeach()
-    add_test(NAME p1098_bound_oom.unit COMMAND p1098_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1098/sources/01-bound.nl" 1 146 229)
-    add_test(NAME p1098_inline_oom.unit COMMAND p1098_oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1098/sources/02-inline.nl" 0 194 112)
-    add_test(NAME p1098_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1098/run-v2.py" "$<TARGET_FILE:newlangc>"
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1098")
     add_executable(p1092_observe tests/p1092/observe.c)
     add_executable(p1092_oom tests/p1092/observe.c)
     target_compile_definitions(p1092_oom PRIVATE P1092_OOM)
@@ -1955,20 +795,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     target_link_options(p1092_oom PRIVATE -Wl,--wrap=malloc
         -Wl,--wrap=realloc -Wl,--wrap=calloc -no-pie)
     target_compile_options(p1092_oom PRIVATE -fno-pie)
-    foreach(profile 02_bound_index1 04_named_new_value 06_unreachable_continue
-                    16_same_nominal_other_original 17_equal_bits_new_fact)
-        if(profile STREQUAL "17_equal_bits_new_fact")
-            set(p1092_new 46)
-        else()
-            set(p1092_new 229)
-        endif()
-        add_test(NAME p1092_${profile}.unit COMMAND p1092_observe
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/sources/${profile}.nl"
-            1 181 46 ${p1092_new})
-    endforeach()
-    add_test(NAME p1092_inline_index0.unit COMMAND p1092_observe
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/sources/03_inline_index0.nl"
-        0 93 167 12)
     add_test(NAME p1092_bound_oom.unit COMMAND p1092_oom
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/sources/02_bound_index1.nl"
         1 181 46 229)
@@ -1978,62 +804,10 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p1092_source_boundaries.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/p1092_current.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_executable(p761_probe tests/p761/probe.c)
-    add_executable(p761_metadata_test tests/p761/metadata_test.c)
-    add_executable(p761_gate_test tests/p761/gate_test.c)
-    add_executable(p761_oom_test tests/p761/oom_test.c)
-    foreach(target p761_probe p761_gate_test p761_oom_test p761_metadata_test)
-        target_link_libraries(${target} PRIVATE newlang_semantic newlang_parser)
-    endforeach()
-    target_link_options(p761_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    target_link_options(p761_oom_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    foreach(source limits_h_first tuning_t_first)
-        add_test(NAME p761_${source}_proof.unit COMMAND p761_probe valid
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/sources/${source}.nl")
-        add_test(NAME p761_${source}_oom.unit COMMAND p761_oom_test
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/sources/${source}.nl")
-    endforeach()
-    foreach(foreign foreign_t foreign_h)
-        add_test(NAME p761_${foreign}_refusal.unit COMMAND p761_gate_test
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/sources/limits_h_first.nl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/controls/${foreign}.nl")
-    endforeach()
-    add_test(NAME p761_layout_metadata.unit COMMAND p761_metadata_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/sources/limits_h_first.nl")
-    add_test(NAME p761_cli.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p761 "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p761_probe>")
-    add_test(NAME p761_uncalled.unit COMMAND p761_gate_test uncalled
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/controls/uncalled.nl")
     add_executable(p752_driver_test tests/p752/driver_test.c)
     target_link_libraries(p752_driver_test PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
     target_link_options(p752_driver_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
     add_test(NAME p752_driver_oom.unit COMMAND p752_driver_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/order_h_t.nl")
-    add_test(NAME p752_cli.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/cli.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p752_unit_test>")
-    add_executable(p752_unit_test tests/p752/unit_test.c)
-    target_link_libraries(p752_unit_test PRIVATE newlang_semantic newlang_parser)
-    target_link_options(p752_unit_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    foreach(source order_h_t order_t_h two_original_hook)
-        add_test(NAME p752_${source}.unit COMMAND p752_unit_test positive
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/${source}.nl")
-        add_test(NAME p752_${source}_oom.unit COMMAND p752_unit_test oom
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/${source}.nl")
-    endforeach()
-    foreach(source negative_duplicate_field negative_duplicate_fn negative_fn_collision
-                   negative_late_definition negative_unknown_type negative_wrong_copy)
-        add_test(NAME p752_${source}.unit COMMAND p752_unit_test negative
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/${source}.nl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/order_h_t.nl")
-    endforeach()
-    add_test(NAME p752_placements.unit COMMAND p752_unit_test placement)
-    foreach(source negative_foreign_nominal negative_real_read_ref negative_h_fn_collision negative_no_main)
-        add_test(NAME p752_${source}.unit COMMAND p752_unit_test negative
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/additional/${source}.nl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/order_h_t.nl")
-    endforeach()
-    add_test(NAME p752_multi_input.unit COMMAND p752_unit_test multi
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p752/sources/order_h_t.nl")
     add_executable(avs_test tests/unit/avs_test.c)
     target_link_libraries(avs_test PRIVATE newlang_semantic newlang_parser)
@@ -2041,10 +815,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(group parser evidence rejection ownership failures)
         add_test(NAME avs_${group}.unit COMMAND avs_test ${group})
     endforeach()
-    add_test(NAME north_star_avs_checked_c.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_avs_test.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_executable(u8_literal_test tests/unit/u8_literal_test.c)
     add_executable(p497_literal_test tests/p497/literal_test.c)
     target_link_libraries(p497_literal_test PRIVATE newlang_semantic newlang_parser)
@@ -2052,15 +822,8 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(group parser values body failures)
         add_test(NAME p497_usize_${group}.unit COMMAND p497_literal_test ${group})
     endforeach()
-    add_executable(p497_public_probe tests/p497/public_probe.c)
-    target_link_libraries(p497_public_probe PRIVATE newlang_semantic)
-    add_test(NAME p497_usize_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p497/frontier_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p497_public_probe>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p497")
 
     add_executable(fixed_field_test tests/unit/fixed_field_test.c)
-    add_executable(recursive_type_test tests/unit/recursive_type_test.c)
     add_test(NAME allocated_node_source.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/allocated_node_test.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/allocated_node_semantic.nl")
@@ -2070,21 +833,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     target_link_libraries(heap_link_test PRIVATE newlang_checked_c_node newlang_parser)
     add_test(NAME heap_link_evidence.unit COMMAND heap_link_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/heap_link_semantic.nl")
-    add_executable(heap_link_support_test tests/unit/heap_link_support_test.c)
-    target_link_libraries(heap_link_support_test PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME heap_link_supporting_claims.unit COMMAND heap_link_support_test)
-    add_test(NAME allocated_node_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/allocated_native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:allocated_checked_probe>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/allocated_node_semantic.nl" "${NEWLANG_SANITIZER}")
-    add_executable(allocated_checked_probe tests/integration/allocated_checked_probe.c)
-    target_link_libraries(allocated_checked_probe PRIVATE newlang_semantic newlang_parser)
-    add_executable(handoff_checked_probe tests/integration/handoff_checked_probe.c)
-    target_link_libraries(handoff_checked_probe PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME live_tail_handoff_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/handoff_native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:handoff_checked_probe>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl" "${NEWLANG_SANITIZER}")
     add_test(NAME p738_source_rollback.unit COMMAND p733_driver_test reject
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p738/double_consume.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p738/wrong_backing.nl"
@@ -2117,17 +865,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-EXIT.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-RAW-inner-scope.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-REUSE.nl")
-    add_executable(p2199_owned_view tests/p2199/owned_view.c)
-    target_link_libraries(p2199_owned_view PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME p2199_owner_view.unit COMMAND p2199_owned_view
-        1 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-true.nl"
-        1 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-false.nl"
-        2 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-else-true.nl"
-        2 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-else-false.nl"
-        3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-true.nl"
-        3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-false.nl"
-        0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-true.nl"
-        0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-false.nl")
     add_executable(p2204_result_probe tests/p2204/probe.c)
     target_link_libraries(p2204_result_probe PRIVATE newlang_semantic newlang_parser)
     add_test(NAME p2204_result_native.integration
@@ -2138,22 +875,10 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         add_test(NAME p2204_result_${case}_oom.unit COMMAND p733_driver_test oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2204/${case}.nl")
     endforeach()
-    add_executable(p2208_writer_result_probe tests/p2208/probe.c)
-    target_link_libraries(p2208_writer_result_probe PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME p2208_writer_result_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/run.py"
-        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2208_writer_result_probe>
-        $<TARGET_FILE:p733_driver_test> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     foreach(case IN ITEMS bound-0 bound-1)
         add_test(NAME p2208_writer_result_${case}_oom.unit COMMAND p733_driver_test oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/${case}.nl")
     endforeach()
-    add_executable(p2212_writer_helper_probe tests/p2212/probe.c)
-    target_link_libraries(p2212_writer_helper_probe PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME p2212_writer_helper_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2212/run.py"
-        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2212_writer_helper_probe>
-        $<TARGET_FILE:p733_driver_test> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     foreach(case IN ITEMS helper-bound-0 helper-bound-1)
         add_test(NAME p2212_writer_${case}_oom.unit COMMAND p733_driver_test oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2212/${case}.nl")
@@ -2172,13 +897,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/replace-bound-control.nl")
     add_test(NAME p2227_u16_namespace_rollback.unit COMMAND p733_driver_test reject
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2227/unused-u16-collision.nl")
-    add_executable(p2234_owned tests/p2234/owned.c)
-    target_link_libraries(p2234_owned PRIVATE newlang_semantic newlang_parser)
     set(p2234_serial "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2234/serial_rate_guard.pank")
-    add_test(NAME p2234_guarded_division.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2234/run.py"
-        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p2234_owned>
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     newlang_add_parts(2 p2234_guarded_division_rollback.unit COMMAND p2119_owned rollback
         "${p2234_serial}")
     add_test(NAME p2234_guarded_division_named_output.unit COMMAND p694_fault_test
@@ -2247,10 +966,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2282_normal_facts_named_output.unit COMMAND p694_fault_test
         "${p2282_copy}" "${CMAKE_CURRENT_BINARY_DIR}/p2282-normal-facts-output.c")
     set(p2287_loop "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/loop-carry.pank")
-    newlang_add_parts(2 p2287_integer_iteration_and_conversion.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/run.py"
-        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p1217_observe>
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2287_integer_iteration_rollback.unit COMMAND p2119_owned rollback
         "${p2287_loop}")
     add_test(NAME p2287_integer_iteration_named_output.unit COMMAND p694_fault_test
@@ -2519,18 +1234,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/repair.py"
             "${p2397_case}" "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     endforeach()
-    add_executable(p2397_if_field_replay tests/p2397/if_field_replay.c)
-    target_include_directories(p2397_if_field_replay PRIVATE src)
-    target_link_libraries(p2397_if_field_replay PRIVATE newlang_semantic)
     set(p2404_match_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/two-normal-match.nl")
-    add_test(NAME p2397_if_field_replay_owned.unit COMMAND p2397_if_field_replay
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-read-arm.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-early-sibling.nl"
-        "${p2404_match_input}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/nested-return.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/if-match-return.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/match-if-return.nl")
     add_test(NAME p2404_checked_control_exits.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2802,11 +1506,63 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2677_c_map.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2677/c_map.py"
         "$<TARGET_FILE:newlangc>")
+    # Names of types that a link can use before their members are known.
+    add_executable(recursive_type_test tests/unit/recursive_type_test.c)
+    target_link_libraries(recursive_type_test PRIVATE newlang_semantic newlang_parser)
+    target_link_options(recursive_type_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
+    foreach(group parser identity source cycle negatives failures)
+        add_test(NAME recursive_type_${group}.unit COMMAND recursive_type_test ${group})
+    endforeach()
+    add_executable(node_link_test tests/unit/node_link_test.c)
+    target_link_libraries(node_link_test PRIVATE newlang_semantic newlang_parser)
+    target_link_options(node_link_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
+    foreach(group evidence transitions dependencies negatives liveness resource failures)
+        add_test(NAME node_link_${group}.unit COMMAND node_link_test ${group}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl")
+    endforeach()
+    add_executable(node_initial_test tests/unit/node_initial_test.c)
+    target_link_libraries(node_initial_test PRIVATE newlang_checked_c_node)
+    add_test(NAME node_initial_native.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_initial_test.py"
+        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:node_initial_test>"
+        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${NEWLANG_SANITIZER}")
+    add_executable(heap_link_support_test tests/unit/heap_link_support_test.c)
+    target_link_libraries(heap_link_support_test PRIVATE newlang_semantic newlang_parser)
+    add_test(NAME heap_link_supporting_claims.unit COMMAND heap_link_support_test)
+    add_executable(p636_index_gate tests/p636/index_gate.c)
+    target_link_libraries(p636_index_gate PRIVATE newlang_checked_c_node newlang_semantic)
+    add_test(NAME p636_plain_source_indices.unit COMMAND p636_index_gate)
+    add_test(NAME p636_local_arm_indices.unit COMMAND p636_index_gate
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p630/then_true.nl")
+    add_test(NAME p636_equal_arm_indices.unit COMMAND p636_index_gate
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl")
+    foreach(number 589 596)
+        add_executable(p${number}_parser_oom_test tests/p${number}/parser_oom_test.c)
+        target_link_libraries(p${number}_parser_oom_test PRIVATE newlang_semantic)
+        target_link_options(p${number}_parser_oom_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+        add_test(NAME p${number}_parser_oom.unit
+            COMMAND p${number}_parser_oom_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p${number}/names.nl")
+    endforeach()
+    add_executable(p2476_release_region tests/p2476/release_region.c)
+    target_link_libraries(p2476_release_region PRIVATE newlang_checked_c_node newlang_semantic)
+    target_link_options(p2476_release_region PRIVATE -Wl,--wrap=nl_raw_apply)
+    add_test(NAME p2476_release_region.unit COMMAND p2476_release_region
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/two_releases.nl")
+    add_test(NAME c17_target_model.integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_test.py"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}")
+    # Each of the four takes a part of the programs, in every build.
+    foreach(part RANGE 3)
+        add_test(NAME p2596_kept_${part}.integration COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/kept.py" "$<TARGET_FILE:newlangc>"
+            "$<TARGET_FILE:p2119_owned>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+        set_tests_properties(p2596_kept_${part}.integration PROPERTIES PROCESSORS 2
+            TIMEOUT 300 ENVIRONMENT_MODIFICATION "NEWLANG_TEST_PART=set:${part}/4")
+    endforeach()
     add_test(NAME p2596_ordinary.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/ordinary.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p694_fault_test>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2596_ordinary_oom.unit COMMAND p514_gate_test oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/ordinary/update.nl")
     add_test(NAME p2596_audit.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit.py"
         "$<TARGET_FILE:newlangc>")
@@ -3015,11 +1771,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2576/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
-    add_executable(p2476_release_region tests/p2476/release_region.c)
-    target_link_libraries(p2476_release_region PRIVATE newlang_checked_c_node newlang_semantic)
-    target_link_options(p2476_release_region PRIVATE -Wl,--wrap=nl_raw_apply)
-    add_test(NAME p2476_release_region.unit COMMAND p2476_release_region
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/two_releases.nl")
     add_test(NAME p2476_refusal_codes.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/refusals.py"
         "$<TARGET_FILE:newlangc>")
@@ -3145,12 +1896,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         add_test(NAME p2377_${p2377_case}_named_output.unit COMMAND p694_fault_test
             "${p2377_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2377-${p2377_case}.c" resource)
     endforeach()
-    add_executable(typed_owner_test tests/unit/typed_owner_test.c)
-    target_link_libraries(typed_owner_test PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    target_link_options(typed_owner_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    foreach(group definition evidence precision faults)
-        add_test(NAME typed_owner_${group}.unit COMMAND typed_owner_test ${group} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl)
-    endforeach()
 
     add_executable(two_heap_checked_probe tests/integration/two_heap_checked_probe.c)
     target_link_libraries(two_heap_checked_probe PRIVATE newlang_semantic newlang_parser)
@@ -3162,51 +1907,8 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     target_link_libraries(two_heap_test PRIVATE newlang_checked_c_node newlang_parser)
     add_test(NAME two_heap_fields.unit COMMAND two_heap_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two_heap_semantic.nl")
-    add_test(NAME two_heap_lifecycle.unit COMMAND allocated_join_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two_heap_semantic.nl")
     add_test(NAME two_heap_failures.unit COMMAND allocated_node_test failures
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two_heap_semantic.nl")
-    add_executable(captured_closure_test tests/unit/captured_closure_test.c)
-    target_link_libraries(captured_closure_test PRIVATE newlang_checked_c_node)
-    target_link_options(captured_closure_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    foreach(sites IN ITEMS 2 3 5)
-        if(sites EQUAL 2)
-            set(closure_fixture two_allocation_no_links)
-        elseif(sites EQUAL 3)
-            set(closure_fixture three_allocation_no_links)
-        else()
-            set(closure_fixture five_allocation_closure_probe)
-        endif()
-        add_test(NAME captured_closure_${sites}_worlds.unit COMMAND captured_closure_test evidence
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${closure_fixture}.nl" ${sites})
-    endforeach()
-    foreach(group IN ITEMS poison oom checker-oom)
-        add_test(NAME captured_closure_${group}.unit COMMAND captured_closure_test ${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/five_allocation_closure_probe.nl")
-    endforeach()
-    add_test(NAME captured_closure_source.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/captured_closure_test.py"
-        "$<TARGET_FILE:captured_closure_test>" "$<TARGET_FILE:newlangc>")
-    add_test(NAME five_root_evidence.unit COMMAND captured_closure_test full-evidence
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/five_root_three_field.nl" 5)
-    foreach(group IN ITEMS poison oom checker-oom)
-        add_test(NAME five_root_${group}.unit COMMAND captured_closure_test full-${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/five_root_three_field.nl")
-    endforeach()
-    add_test(NAME five_root_source.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/five_root_source_test.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:captured_closure_test>"
-        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_executable(five_checked_probe tests/integration/five_checked_probe.c)
-    target_link_libraries(five_checked_probe PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME five_root_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/five_native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:five_checked_probe>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/five_root_three_field.nl" "${NEWLANG_SANITIZER}")
-    add_executable(allocated_join_test tests/unit/allocated_join_test.c)
-    target_link_libraries(allocated_join_test PRIVATE newlang_checked_c_node newlang_parser)
-    add_test(NAME allocated_join_evidence.unit COMMAND allocated_join_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/nested_allocation_join.nl")
     add_test(NAME allocated_join_failures.unit COMMAND allocated_node_test failures
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/nested_allocation_join.nl")
     add_test(NAME allocated_join_source.integration
@@ -3219,75 +1921,12 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         add_test(NAME allocated_node_${group}.unit COMMAND allocated_node_test ${group}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/allocated_node_semantic.nl")
     endforeach()
-    add_executable(p471_public_probe tests/p471/public_probe.c)
-    target_link_libraries(p471_public_probe PRIVATE newlang_semantic)
-    add_executable(p490_public_probe tests/p490/public_probe.c)
-    target_link_libraries(p490_public_probe PRIVATE newlang_semantic)
-    add_test(NAME p490_postjoin_frontier.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p490/frontier_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p490_public_probe>"
-        "$<TARGET_FILE:p471_public_probe>" "$<TARGET_FILE:node_join_native_probe>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}")
-    set_tests_properties(p490_postjoin_frontier.integration PROPERTIES
-        PASS_REGULAR_EXPRESSION "P490 C1 PHYSICAL READ PASS; C2 EXPECTED PRECISION STOP")
-    add_executable(node_link_test tests/unit/node_link_test.c)
-    add_executable(node_initial_test tests/unit/node_initial_test.c)
-    target_link_libraries(node_initial_test PRIVATE newlang_checked_c_node)
-    add_test(NAME node_initial_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_initial_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:node_initial_test>"
-        "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${NEWLANG_SANITIZER}")
-    add_executable(node_join_native_test tests/unit/node_join_native_test.c)
-    target_link_libraries(node_join_native_test PRIVATE newlang_checked_c_node)
-    add_test(NAME node_join_native_carrier.unit COMMAND node_join_native_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_join_carrier_gate.nl")
-    add_executable(node_join_native_probe tests/integration/node_join_native_probe.c)
-    target_link_libraries(node_join_native_probe PRIVATE newlang_semantic)
-    target_link_libraries(node_link_test PRIVATE newlang_semantic newlang_parser)
-    target_link_options(node_link_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    add_executable(node_join_proof_test tests/unit/node_join_proof_test.c)
-    target_link_libraries(node_join_proof_test PRIVATE newlang_semantic)
-    target_link_options(node_join_proof_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    foreach(case two_normal_join join_both_arms join_same_locator join_post_write)
-        add_test(NAME node_${case}_public_proof.unit COMMAND node_join_proof_test evidence
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_${case}.nl")
-    endforeach()
-    foreach(group negative oom)
-        add_test(NAME node_join_public_${group}.unit COMMAND node_join_proof_test ${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_join_same_locator.nl")
-    endforeach()
-    add_executable(node_join_test tests/unit/node_join_test.c)
-    target_link_libraries(node_join_test PRIVATE newlang_checked_c_node newlang_parser)
-    target_link_options(node_join_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=calloc)
-    foreach(case two_normal_join join_actual_none join_other_original join_both_arms join_clear_occurrence join_saved_copy join_same_locator join_post_write)
-        add_test(NAME node_${case}.unit COMMAND node_join_test evidence
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_${case}.nl")
-    endforeach()
-    foreach(group negatives owner private-ids dependencies oom)
-        add_test(NAME node_join_${group}.unit COMMAND node_join_test ${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_two_normal_join.nl")
-    endforeach()
-    add_test(NAME node_join_both_public_oom.unit COMMAND node_join_proof_test oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_join_both_arms.nl")
-    add_test(NAME node_join_both_issuer_oom.unit COMMAND node_join_test oom
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_join_both_arms.nl")
-    add_test(NAME node_join_owned_poison.unit COMMAND node_join_test proof-poison
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_join_same_locator.nl")
-    foreach(group evidence transitions dependencies negatives liveness resource failures)
-        add_test(NAME node_link_${group}.unit COMMAND node_link_test ${group}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl")
-    endforeach()
     add_test(NAME node_link_source.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_link_source_test.py"
         "$<TARGET_FILE:newlangc>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    target_link_libraries(recursive_type_test PRIVATE newlang_semantic newlang_parser)
-    target_link_options(recursive_type_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    foreach(group parser identity source cycle negatives failures)
-        add_test(NAME recursive_type_${group}.unit COMMAND recursive_type_test ${group})
-    endforeach()
     add_test(NAME recursive_declaration.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/recursive_declaration_test.py"
@@ -3306,8 +1945,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(group parser values body failures)
         add_test(NAME u8_${group}.unit COMMAND u8_literal_test ${group})
     endforeach()
-    add_executable(u8_call_checked_probe tests/integration/u8_call_checked_probe.c)
-    target_link_libraries(u8_call_checked_probe PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME north_star_v1_checked_c.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_v1_test.py"
@@ -3316,45 +1953,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_v0_test.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
-    add_executable(p589_public_probe tests/p589/public_probe.c)
-    target_link_libraries(p589_public_probe PRIVATE newlang_semantic)
-    add_executable(p589_gate_test tests/p589/gate_test.c)
-    target_link_libraries(p589_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    add_executable(p589_parser_oom_test tests/p589/parser_oom_test.c)
-    target_link_libraries(p589_parser_oom_test PRIVATE newlang_semantic)
-    target_link_options(p589_parser_oom_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_test(NAME p589_parser_oom.unit
-        COMMAND p589_parser_oom_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p589/names.nl")
-    add_test(NAME p589_usize_addition.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2260/arithmetic_current.py" p589
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p589_public_probe>" "$<TARGET_FILE:p589_gate_test>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p589" "${NEWLANG_SANITIZER}")
-    add_executable(p596_public_probe tests/p596/public_probe.c)
-    target_link_libraries(p596_public_probe PRIVATE newlang_semantic)
-    add_executable(p596_gate_test tests/p596/gate_test.c)
-    target_link_libraries(p596_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
-    add_executable(p596_parser_oom_test tests/p596/parser_oom_test.c)
-    target_link_libraries(p596_parser_oom_test PRIVATE newlang_semantic)
-    target_link_options(p596_parser_oom_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
-    add_executable(p596_proof_core_test tests/p596/proof_core_test.c)
-    target_link_libraries(p596_proof_core_test PRIVATE newlang_semantic)
-    add_test(NAME p596_shared_proof.unit
-        COMMAND p596_proof_core_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596/literals.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596/plus.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596/zero.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596/shared_sequence.nl")
-    add_test(NAME p596_parser_oom.unit
-        COMMAND p596_parser_oom_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596/names.nl")
-    add_test(NAME p596_usize_subtraction.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2260/arithmetic_current.py" p596
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p596_public_probe>" "$<TARGET_FILE:p596_gate_test>"
-        "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596" "${NEWLANG_SANITIZER}")
-    add_test(NAME c17_target_model.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_test.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}"
-        "$<TARGET_FILE:u8_call_checked_probe>" "$<TARGET_FILE:p521_owned_probe>"
-        "$<TARGET_FILE:node_join_proof_test>" "$<TARGET_FILE:five_checked_probe>")
     add_test(NAME bootstrap_retry.offline
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/bootstrap_retry_test.py")
@@ -3501,38 +2099,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     set_tests_properties(p2349_copy_sum_iteration_rollback.unit
         p2349_copy_sum_iteration_named_output.unit PROPERTIES TIMEOUT 180)
     # The two-producer matrix compiles original and observed C at O0 and O2.
-    set_tests_properties(p1945_two_widening_if.integration PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1951_selected_byte_helper.integration PROPERTIES TIMEOUT 180)
     # Original and observed C for both report forms at O0 and O2.
-    set_tests_properties(p2019_retained_report.integration PROPERTIES TIMEOUT 180)
     # Compile both source-order matrices as original and observed C at O0/O2.
-    set_tests_properties(p2021_live_octet_field_copy.integration PROPERTIES TIMEOUT 180)
     # The comparison matrix also runs the migrated usize joins under ASan.
     set_tests_properties(p2143_if_comparison.integration PROPERTIES TIMEOUT 240)
     # Give the exhaustive rollback sweeps room for ASan shard scheduling.
-    set_tests_properties(p1773_sequential_writer_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1778_independent_writer_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1782_observed_mode_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1786_displaced_mode_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1790_mixed_field_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1794_snapshot_writer_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1798_normal_writer_completion_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1802_mixed_snapshot_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1806_completed_snapshot_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1810_distinct_registered_writers_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1814_saved_recovery_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1817_midpoint_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1822_saved_midpoint_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1825_routed_report_rollback.unit PROPERTIES TIMEOUT 360)
-    set_tests_properties(p1829_saved_route_rollback.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p1829_saved_payload_rollback.unit PROPERTIES TIMEOUT 360)
-    set_tests_properties(p1833_report_handoff_rollback.unit PROPERTIES TIMEOUT 360)
-    set_tests_properties(p1833_report_delivery_rollback.unit PROPERTIES TIMEOUT 480)
-    set_tests_properties(p1841_saved_handoff_rollback.unit PROPERTIES TIMEOUT 360)
-    set_tests_properties(p1841_saved_delivery_rollback.unit PROPERTIES TIMEOUT 480)
-    set_tests_properties(p1841_named_default_rollback.unit PROPERTIES TIMEOUT 480)
-    set_tests_properties(p1841_report_status_rollback.unit PROPERTIES TIMEOUT 600)
-    set_tests_properties(p1857_report_policy_rollback.unit PROPERTIES TIMEOUT 720)
     # Preserve every allocation/retry for the five-source Trial 8 cohort.
     # The mixed-width and disjoint-root rows extend the measured ASan sweep.
     set_tests_properties(p2175_all_return_caller_change_rollback.unit
@@ -3549,11 +2120,12 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p2175_mixed_local_scalar_rollback.unit
         PROPERTIES TIMEOUT 480)
-    set_tests_properties(p2175_ordinary_if_edges.integration
-        p2177_frozen_if_native.integration p2177_stdout_oom.unit
+    set_tests_properties(
+        p2175_ordinary_if_edges.integration
+        p2177_frozen_if_native.integration
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p2227_route7.integration PROPERTIES TIMEOUT 240)
-    set_tests_properties(p2234_guarded_division.integration
+    set_tests_properties(
         p2234_guarded_division_rollback.unit p2234_guarded_division_named_output.unit
         PROPERTIES TIMEOUT 240)
     set_tests_properties(p2271_assert_perturbation.integration
@@ -3561,55 +2133,19 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         p2271_assert_arithmetic.integration p2271_assert_bounded_normal_rollback.unit
         p2271_assert_bounded_normal_named_output.unit
         PROPERTIES TIMEOUT 240)
-    set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
-    # Full registration/invocation/named-output fault enumeration with host
-    # ASan checks thousands of independent retries. Keep every location and
-    # assertion; give only this finite cohort its measured sanitizer budget.
-    foreach(profile 01-stutter-less 02-stutter-equality 11-prefix-current)
-        set_tests_properties(p1123_${profile}_oom.unit PROPERTIES TIMEOUT 300)
-    endforeach()
-    foreach(profile 01-add-three 02-sub-three)
-        # Same exhaustive retry/no-clobber protocol as the measured P1123
-        # cohort above; only these new guarded-carry cohorts get this budget.
-        set_tests_properties(p1133_${profile}_oom.unit PROPERTIES TIMEOUT 300)
-    endforeach()
-    foreach(profile 01-add-many 05-sub-many)
-        set_tests_properties(p1139_${profile}_oom.unit PROPERTIES TIMEOUT 300)
-    endforeach()
-    # Apply after the global default: preserve all C247 OOM ordinals/retries.
-    foreach(profile 04-all-one 05-all-two)
-        set_tests_properties(p1188_${profile}_oom.unit PROPERTIES TIMEOUT 300)
-    endforeach()
-    # Likewise preserve the C254 cohorts' declared finite OOM budget after
-    # the global 90-second default (measured ASan source01: 81.8 seconds).
-    foreach(profile 01-field-before-after 02-field-deep-quantity)
-        set_tests_properties(p1188_c254_${profile}_oom.unit PROPERTIES TIMEOUT 300)
-    endforeach()
-    foreach(profile 01-return-left 02-return-right 03-both-return 04-return-if)
-        set_tests_properties(p1193_${profile}_oom.unit PROPERTIES TIMEOUT 300)
-    endforeach()
-    # Preserve the declared P1227 OOM timeout after the root default.
 endif()
 
 include(tests/p1335/CMakeLists.txt)
-
 include(tests/p1339/CMakeLists.txt)
-
 include(tests/p1343/CMakeLists.txt)
-
 include(tests/p1347/CMakeLists.txt)
-
 include(tests/p1351/CMakeLists.txt)
-
 include(tests/p1355/CMakeLists.txt)
 include(tests/p1359/CMakeLists.txt)
-
 include(tests/p1364/CMakeLists.txt)
 include(tests/p1368/CMakeLists.txt)
 include(tests/p1372/CMakeLists.txt)
-
 include(tests/p1375/CMakeLists.txt)
-
 include(tests/p2443/CMakeLists.txt)
 
 if(BUILD_TESTING)

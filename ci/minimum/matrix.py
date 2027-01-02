@@ -45,9 +45,19 @@ def project(group, values):
 
 # These looked only at the C17 route for one compiler-known type, removed by #2476.
 RETIRED = {"p1217_source.unit", "p990_new_native.integration", "two_heap_source.integration"}
-# The programs of a removed test and their expected refusals or values are in its successor (#2567, #2596).
-SUCCESSOR = {"u8_call_checked_c.integration": "p2567_values.integration",
-             "p534_array_native.integration": "p2596_ordinary.integration"}
+# The programs of a removed test and their expected refusals or values are in its successors (#2567, #2596).
+KEPT = tuple(f"p2596_kept_{part}.integration" for part in range(4))
+SUCCESSOR = {"u8_call_checked_c.integration": ("p2567_values.integration",),
+             "p534_array_native.integration": ("p2596_ordinary.integration",),
+             **dict.fromkeys(("p514_composition_native.integration", "p605_arithmetic_comparison.integration",
+                              "p1117_native.integration", "p1123_01-stutter-less_oom.unit",
+                              "p1146_native.integration", "p1387_native.integration",
+                              "p1387_owned_nine.unit", "p1387_owned_six.unit", "p1549_negative.unit",
+                              "p1643_receipt-failures.unit", "p1654_custody_rollback.unit",
+                              "p1699_guarded_product_native.integration", "p1738_guarded_scoped_helper_rollback.unit",
+                              "p1878_address_data.integration", "p1984_callee_field_copy.integration",
+                              "p1975_named_computed_writer.integration",
+                              "p2175_ordinary_if_edges_owned.unit"), KEPT)}
 
 
 def history(archive=None):
@@ -74,9 +84,9 @@ def plan():
     reasons = defaultdict(set)
 
     def add(name, reason, atoms, cfg="GCC"):
-        key = cfg, name
-        rows[key].update(atoms)
-        reasons[key].add(reason)
+        for successor in SUCCESSOR.get(name, (name,)):
+            rows[cfg, successor].update(atoms)
+            reasons[cfg, successor].add(reason)
 
     for name, _, code in cases():
         first = name.split("-")[0]
@@ -97,9 +107,9 @@ def plan():
                      "value": "semantic_value_use.unit"}, "public API contract and rejection")
     crossing("rollback", {"copy": "p2119_nominal_rollback.unit",
                           "resource": "p2391_two_resources_rollback.unit"}, "restore context and retry")
-    crossing("publish", {"helper": "p1738_guarded_scoped_helper_rollback.unit"},
+    crossing("publish", {"helper": "p2596_ordinary.integration"},
              "helper OOM: preserve output and detect cleanup leak", "ASan")
-    crossing("publish", {"sequential": "p1773_sequential_writer_rollback.unit"},
+    crossing("publish", {"sequential": "p2596_ordinary.integration"},
              "sequential writer OOM: preserve previous/absent output")
     crossing("carry", {"proof": "p2430_carried_proof.integration",
                        "place": "p2437_loop_places.integration"}, "preserve or invalidate facts at back edge")
@@ -171,7 +181,7 @@ def plan():
 
     for e in history():
         independent, retired = e["test"].startswith("r"), e["test"] in RETIRED
-        add(SUCCESSOR.get(e["test"], e["test"]), "historical R enrollment only" if independent else
+        add(e["test"], "historical R enrollment only" if independent else
             "historical failure, retired with its route" if retired else "historical failure",
             {"head:" + e["head"]}, "archive" if independent or retired else e["config"])
 

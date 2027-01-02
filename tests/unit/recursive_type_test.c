@@ -1,3 +1,4 @@
+#include "../../src/fixed_field_internal.h"
 #include "../../src/semantic_internal.h"
 #include "../support/semantic_check.h"
 #include <stdlib.h>
@@ -5,9 +6,6 @@
 static const char decl[] = "struct Node{next:Option<ptr<Node>>,payload:u8,}";
 static const char value_cycle[] = "struct N{a:Option<N>,b:u8}";
 static const char ref_payload[] = "struct N{a:Option<ref<read,N>>,b:u8}";
-static const char body[] =
-    "fn main()->unit{let n=Node{next:Option<ptr<Node>>::None,payload:u8(7)};"
-    "let Node{next,payload}=n;next;payload;unit}";
 static const char witness[] =
     "struct Node{next:Option<ptr<Node>>,payload:u8,}"
     "fn main()->unit{let n=Node{next:Option<ptr<Node>>::None,payload:u8(7)};"
@@ -82,7 +80,7 @@ static bool parser_tests(void)
     const NLSyntaxView *d =
         nl_syntax_node_view(root->data.function_unit.declarations);
     CHECK(root->data.function_unit.count == 1 &&
-          d->kind == NL_SYNTAX_RECURSIVE_STRUCT);
+          d->kind == NL_SYNTAX_AVS_STRUCT);
     CHECK(
         nl_syntax_node_view(
             nl_syntax_node_view(d->data.avs_struct.fields)->data.parameter.type)
@@ -133,7 +131,7 @@ static bool identity(void)
     NLSemanticContext *c = NULL;
     CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
     NLTypeId h, p, o, again;
-    CHECK(nl_recursive_header(c, "Cell", &h) == NL_CHECK_OK);
+    CHECK(nl_link_header(c, "Cell", &h) == NL_CHECK_OK);
     bool complete = true;
     NLSemanticTypeView v;
     CHECK(nl_semantic_type_completion(c, h, &complete) && !complete);
@@ -183,17 +181,20 @@ static bool identity(void)
           c->types[h - 1].incomplete);
     const NLAggregateField fields[] = {
         {"tail", o}, {"data", nl_semantic_core_type(c, NL_TYPE_U8)}};
-    CHECK(nl_recursive_complete(c, h, fields, 2) == NL_CHECK_OK);
+    CHECK(nl_sem_register_copy_product(c, "Cell", fields, 2, &h) ==
+          NL_CHECK_OK);
     CHECK(named(c, "Cell") == h &&
           nl_semantic_type_completion(c, h, &complete) && complete);
     CHECK(nl_semantic_type_view(c, h, &v) && v.field_count == 2 && v.is_copy &&
-          v.is_discardable && !v.layout_known);
+          v.is_discardable && v.layout_known);
     TestState before;
     CHECK(test_state(c, &before));
-    CHECK(nl_recursive_complete(c, h, fields, 2) == NL_CHECK_SEMANTIC_ERROR);
+    CHECK(nl_sem_register_copy_product(c, "Cell", fields, 2, &h) ==
+          NL_CHECK_INTERNAL_ERROR);
     NLAggregateField changed[] = {
         {"different", o}, {"data", nl_semantic_core_type(c, NL_TYPE_U8)}};
-    CHECK(nl_recursive_complete(c, h, changed, 2) == NL_CHECK_SEMANTIC_ERROR);
+    CHECK(nl_sem_register_copy_product(c, "Cell", changed, 2, &h) ==
+          NL_CHECK_INTERNAL_ERROR);
     CHECK(test_unchanged(c, &before));
     CHECK(nl_recursive_validate(c) == NL_CHECK_OK);
     nl_semantic_destroy(c);
@@ -222,32 +223,6 @@ static bool source(void)
         CHECK(run(c, "main()"));
         CHECK(nl_sem_validate(c) == NL_CHECK_OK);
         nl_semantic_destroy(c);
-    }
-    /* Physical input permutation uses the same header and concrete type IDs. */
-    NLSource *sources[2] = {NULL, NULL};
-    NLSyntaxTree *trees[2] = {NULL, NULL};
-    CHECK(parse(decl, &sources[0], &trees[0]) &&
-          parse(body, &sources[1], &trees[1]));
-    NLTypeId ids[2] = {0, 0};
-    for (size_t k = 0; k < 2; ++k) {
-        NLSemanticContext *c = NULL;
-        CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
-        const NLSyntaxTree *inputs[] = {trees[k], trees[1 - k]};
-        CHECK(nl_semantic_register_function_unit(c, inputs, 2, NULL) ==
-              NL_CHECK_OK);
-        const NLTypeId h = named(c, "Node");
-        ids[k] = h;
-        const NLTypeId option = c->types[h - 1].field_types[0];
-        const NLTypeId ptr = c->types[option - 1].variant_types[1];
-        CHECK(c->types[option - 1].option_target == ptr &&
-              c->types[ptr - 1].view.target == h);
-        CHECK(run(c, "main()"));
-        nl_semantic_destroy(c);
-    }
-    CHECK(ids[0] == ids[1]);
-    for (size_t k = 0; k < 2; ++k) {
-        nl_syntax_tree_destroy(trees[k]);
-        nl_source_destroy(sources[k]);
     }
     /* Existing Option Some/copy/occurrence ownership, with a trusted ptr
      * control. */
@@ -282,35 +257,24 @@ static bool source(void)
     CHECK(c->values[a - 1].fields[0] != c->values[b - 1].fields[0]);
     CHECK(c->values[c->values[a - 1].fields[0] - 1].sum_payload !=
           c->values[c->values[b - 1].fields[0] - 1].sum_payload);
-    CHECK(test_rejected(c, "n@payload", TEST_SOURCE,
-                        NL_CHECK_SEMANTIC_UNSUPPORTED,
-                        "NODE-LINK-FIELD-PROFILE"));
+    CHECK(run(c, "n@payload"));
     nl_semantic_destroy(c);
     return true;
 }
 static bool cycle(void)
 {
-    for (size_t kind = 0; kind < 2; ++kind) {
-        NLSemanticContext *c = NULL;
-        CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
-        NLTypeId h, p, o;
-        CHECK(nl_recursive_header(c, "N", &h) == NL_CHECK_OK);
-        CHECK(nl_sem_compound(c, NL_TYPE_PTR, h, NL_ACCESS_READ, false, &p) ==
-              NL_CHECK_OK);
-        CHECK(nl_recursive_option(c, p, &o) == NL_CHECK_OK);
-        if (kind == 1)
-            c->types[o - 1].variant_types[1] =
-                h; /* adversarial sum containment cycle */
-        const NLAggregateField fields[] = {
-            {"next", kind == 0 ? h : o},
-            {"payload", nl_semantic_core_type(c, NL_TYPE_U8)}};
-        CHECK(nl_recursive_complete(c, h, fields, 2) ==
-              NL_CHECK_SEMANTIC_ERROR);
-        bool complete = true;
-        CHECK(nl_semantic_type_completion(c, h, &complete) && !complete);
-        CHECK(c->types[h - 1].view.field_count == 0 && c->value_count == 0);
-        nl_semantic_destroy(c);
-    }
+    NLSemanticContext *c = NULL;
+    CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
+    NLTypeId h;
+    CHECK(nl_link_header(c, "N", &h) == NL_CHECK_OK);
+    const NLAggregateField fields[] = {
+        {"next", h}, {"payload", nl_semantic_core_type(c, NL_TYPE_U8)}};
+    CHECK(nl_sem_register_copy_product(c, "N", fields, 2, &h) ==
+          NL_CHECK_SEMANTIC_ERROR);
+    bool complete = true;
+    CHECK(nl_semantic_type_completion(c, h, &complete) && !complete);
+    CHECK(c->types[h - 1].view.field_count == 0 && c->value_count == 0);
+    nl_semantic_destroy(c);
     return true;
 }
 static bool negatives(void)
@@ -323,7 +287,7 @@ static bool negatives(void)
         {"struct N{a:Option<ptr<Missing>>,b:u8}", NL_CHECK_SEMANTIC_ERROR,
          "P3-UNKNOWN-TYPE"},
         {"struct N{a:Option<ptr<u8>>,b:u8}", NL_CHECK_SEMANTIC_UNSUPPORTED,
-         "REC-SELF-TARGET"},
+         "PRODUCT-MEMBER-TYPE"},
         {"struct N{a:Option<ptr<N>>,a:u8}", NL_CHECK_SEMANTIC_ERROR, NULL},
         {"struct N{a:Option<ptr<N>>,b:u8}struct N{a:Option<ptr<N>>,b:u8}",
          NL_CHECK_SEMANTIC_ERROR, NULL},
@@ -355,11 +319,8 @@ static bool negatives(void)
     CHECK(register_text(c, decl, NL_CHECK_OK, NULL));
     TestState before;
     CHECK(test_state(c, &before));
-    CHECK(register_text(c, "struct Other{link:Option<ptr<Node>>,data:u8}",
-                        NL_CHECK_SEMANTIC_UNSUPPORTED, "REC-SELF-TARGET"));
-    CHECK(test_unchanged(c, &before));
-    CHECK(
-        register_text(c, decl, NL_CHECK_SEMANTIC_ERROR, "REC-DECL-DUPLICATE"));
+    CHECK(register_text(c, decl, NL_CHECK_SEMANTIC_ERROR,
+                        "AVS-DECL-REGISTRATION"));
     CHECK(test_unchanged(c, &before));
     nl_semantic_destroy(c);
     return true;

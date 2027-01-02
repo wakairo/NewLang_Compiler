@@ -2,6 +2,7 @@
  * context goes back to its state before the call, and the same call then
  * succeeds. */
 #include "../p1463/program.h"
+#include "../support/copy_state.h"
 
 NLCheckStatus __real_nl_h_custody_seal_result(NLCheckedFragment *,
                                               const NLCheckedFragment *,
@@ -46,9 +47,7 @@ static bool run(const char *path)
               !memcmp(&before, &after, sizeof(before)));
     }
     printf("seal OOM at each of %zu mallocs\n", failed);
-    CHECK(failed && proved(&p) &&
-          nl_h_custody_result_world_present(p.artifact,
-                                            nl_checked_root(p.artifact)));
+    CHECK(failed && proved(&p) && nl_h_custody_entry_sealed(p.artifact));
     nl_copy_state_destroy(&anchor);
     destroy(&p);
     return true;

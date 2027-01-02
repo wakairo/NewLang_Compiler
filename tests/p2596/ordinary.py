@@ -61,9 +61,12 @@ def main(compiler, faults, host, sanitizer):
         assert b"[V1-BACKEND-UNSUPPORTED]" in refused.stderr, refused
         assert b"main" in refused.stderr and b"unit" in refused.stderr, refused
 
-        # Each failure of the host keeps the named output as it was.
-        kept = run(faults, TESTS / "p791/sources/two.nl", root / "fault.c")
-        assert kept.returncode == 0 and b"recovery=PASS" in kept.stdout, kept
+        # Each failure of the host keeps the named output as it was. The second
+        # has a helper, and the third writes twice.
+        for number, name in enumerate(("p791/sources/two", "p1738/source/guarded-delegated-reversed",
+                                       "p1738/source/sequential-named")):
+            kept = run(faults, TESTS / (name + ".nl"), root / f"fault-{number}.c")
+            assert kept.returncode == 0 and b"recovery=PASS" in kept.stdout, kept
 
 
 if __name__ == "__main__":

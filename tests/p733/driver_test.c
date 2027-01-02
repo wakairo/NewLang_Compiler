@@ -88,7 +88,8 @@ static bool driver_oom(const char *path)
         }
         calls = 0;
         injecting = true;
-        int result = compile_v0_to(path, false, NULL, output);
+        int result = compile_v0_to_with_contracts(path, false, output, NULL,
+                                                  false, NULL);
         injecting = false;
         long length = ftell(output);
         if (fclose(output)) {

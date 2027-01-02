@@ -62,7 +62,7 @@ static bool receipt(const NLCheckedFragment *entry,
 static bool receipts(const TestNode *test, size_t expected)
 {
     const NLCheckedFragment *entry = test->entry;
-    CHECK(nl_h_custody_entry_evidence(entry) == NL_ENTRY_EVIDENCE_WORLD);
+    CHECK(nl_h_custody_entry_sealed(entry));
     const NLCheckedFragment *main =
         nl_checked_call_body(entry, nl_checked_root(entry));
     CHECK(main);

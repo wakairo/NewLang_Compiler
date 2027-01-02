@@ -1,3 +1,4 @@
+#include "../../src/h_origin_internal.h"
 #include "../support/node_checked.h"
 
 #include <stdlib.h>
@@ -147,7 +148,7 @@ static bool check_match_call(const NLCheckedFragment *main_body,
 
 static bool check_unit(const TestNode *unit, bool borrowed_match)
 {
-    CHECK(nl_checked_proof_class(unit->entry) == NL_CHECKED_MACHINE_PROVED);
+    CHECK(nl_h_custody_entry_sealed(unit->entry));
     const NLCheckedFragment *main_body =
         nl_checked_call_body(unit->entry, nl_checked_root(unit->entry));
     CHECK(main_body);

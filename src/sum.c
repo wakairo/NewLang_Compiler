@@ -325,21 +325,6 @@ bool nl_ordinary_sum_loan_origin(const NLSemanticContext *c,
     return false;
 }
 
-bool nl_sum_unknown_node_option(const NLSemanticContext *c,
-                                NLSemanticValueView v)
-{
-    if (!v.type || v.type > c->type_count || !unknown_sum(v))
-        return false;
-    const NLTypeEntry *t = &c->types[v.type - 1];
-    const NLTypeId pointer = t->option_target;
-    return t->view.kind == NL_TYPE_SUM && t->view.is_copy &&
-           t->view.is_discardable && pointer != 0 &&
-           c->types[pointer - 1].view.kind == NL_TYPE_PTR &&
-           nl_recursive_local_type(c, c->types[pointer - 1].view.target) &&
-           c->types[c->types[pointer - 1].view.target - 1].view.field_count ==
-               2;
-}
-
 NLCheckStatus nl_sum_attach(NLSemanticContext *c, NLPlaceId root)
 {
     const NLSemanticPlaceView r = c->places[root - 1];
@@ -347,8 +332,7 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *c, NLPlaceId root)
         return NL_CHECK_OK;
     const NLSemanticValueView v = c->values[r.current_value - 1];
     if (v.variant == 0)
-        return (nl_sum_unknown_node_option(c, v) ||
-                nl_ordinary_sum_unknown(c, v) ||
+        return (nl_ordinary_sum_unknown(c, v) ||
                 (r.independent_root && !r.governing_domain &&
                  !r.placement.region &&
                  nl_custody_sum_cases(c, r.current_value, NULL, NULL)))
@@ -436,7 +420,7 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         const NLTypeEntry *t = &c->types[v.type - 1];
         if (v.carrier == NL_CARRIER_ENDED || t->view.kind != NL_TYPE_SUM)
             continue;
-        if (nl_sum_unknown_node_option(c, v) || nl_ordinary_sum_unknown(c, v) ||
+        if (nl_ordinary_sum_unknown(c, v) ||
             nl_custody_sum_cases(c, i + 1, NULL, NULL))
             continue;
         if (v.variant == 0 || v.variant > t->view.variant_count)
@@ -468,9 +452,7 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
                 : NULL;
         const bool field_owned =
             parent &&
-            ((nl_recursive_local_type(c, parent->type) &&
-              r.parent_field_index + 1 < parent->fixed_field_count) ||
-             (nl_ordinary_copy_product_type(c, parent->type) &&
+            ((nl_ordinary_copy_product_type(c, parent->type) &&
               nl_link_type(c, r.type)) ||
              (nl_fixed_array_type(c, parent->type) &&
               c->types[parent->type - 1].view.target == r.type)) &&

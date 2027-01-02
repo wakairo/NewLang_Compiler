@@ -4,47 +4,6 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Exactly the completed §16.3 shape, selected by nominal metadata, not its
- * source name. The committed recursive link is declaration index zero. */
-bool nl_recursive_local_type(const NLSemanticContext *c, NLTypeId type)
-{
-    if (type == 0 || type > c->type_count)
-        return false;
-    const NLTypeEntry *t = &c->types[type - 1];
-    if (!t->recursive_header || t->incomplete ||
-        t->view.kind != NL_TYPE_NOMINAL ||
-        (t->view.field_count != 2 && t->view.field_count != 4) ||
-        !t->view.is_copy || !t->view.is_discardable)
-        return false;
-    for (size_t i = 0; i < t->view.field_count - 1; ++i) {
-        const NLTypeId link = t->field_types[i];
-        if (link == 0 || link > c->type_count)
-            return false;
-        const NLTypeId ptr = c->types[link - 1].option_target;
-        if (ptr == 0 || ptr > c->type_count ||
-            c->types[link - 1].view.kind != NL_TYPE_SUM ||
-            c->types[ptr - 1].view.kind != NL_TYPE_PTR ||
-            c->types[ptr - 1].view.target != type)
-            return false;
-    }
-    return t->field_types[t->view.field_count - 1] ==
-           nl_semantic_core_type(c, NL_TYPE_U8);
-}
-
-bool nl_semantic_recursive_local_type(const NLSemanticContext *c, NLTypeId type)
-{
-    return c != NULL && nl_recursive_local_type(c, type);
-}
-
-bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
-                                      NLTypeId *pointer)
-{
-    if (pointer == NULL || !nl_semantic_recursive_local_type(c, type))
-        return false;
-    *pointer = c->types[c->types[type - 1].field_types[0] - 1].option_target;
-    return true;
-}
-
 static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
 {
     return nl_integer_representation(nl_integer_kind(kind)) ||
@@ -137,9 +96,9 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
     if (type == 0 || type > c->type_count)
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
-    if (t->incomplete || t->recursive_header || t->allocated_target ||
-        t->one_backing_target || t->view.kind != NL_TYPE_NOMINAL ||
-        !t->view.field_count || t->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
+    if (t->incomplete || t->allocated_target || t->one_backing_target ||
+        t->view.kind != NL_TYPE_NOMINAL || !t->view.field_count ||
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
         !nl_package_type(&t->view))
         return false;
     if (t->nominal_family && !nl_nominal_instance(c, type))
@@ -164,7 +123,7 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
         if (!nl_package_type(&m->view) ||
             !(ordinary_copy_scalar(m->view.kind) ||
               (m->view.kind == NL_TYPE_NOMINAL && m->view.layout_known &&
-               m->view.field_count && !m->incomplete && !m->recursive_header)))
+               m->view.field_count && !m->incomplete)))
             return false;
     }
     return true;
@@ -210,9 +169,8 @@ bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
     const NLTypeEntry *t = &c->types[type - 1];
     /* The core grant is this same package of two members (section 3.2a). The
      * fixed recursive node keeps its own transport rules. */
-    const bool grant = t->one_backing_target &&
-                       !nl_recursive_local_type(c, t->one_backing_target);
-    if (t->incomplete || t->recursive_header || t->allocated_target ||
+    const bool grant = t->one_backing_target;
+    if (t->incomplete || t->allocated_target ||
         (t->one_backing_target && !grant) || t->nominal_family ||
         t->view.kind != NL_TYPE_NOMINAL || (!t->view.layout_known && !grant) ||
         t->view.is_copy || t->view.is_discardable || !t->view.field_count ||
@@ -401,8 +359,7 @@ bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
 
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
 {
-    return nl_recursive_local_type(c, type) || nl_fixed_array_type(c, type) ||
-           nl_selectable_product_type(c, type);
+    return nl_fixed_array_type(c, type) || nl_selectable_product_type(c, type);
 }
 
 /* A definition knows nothing of a struct that owns something and that only a

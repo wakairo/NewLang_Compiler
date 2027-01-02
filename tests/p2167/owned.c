@@ -90,9 +90,7 @@ static bool observe(const NLCheckedFragment *main, NLCheckedNodeId call,
     size_t prefix = 0;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedFragment *arm = nl_checked_if_arm(body, id, i);
-        size_t function = 0;
-        CHECK(arm && nl_h_custody_if_body(arm, body, &function) == body &&
-              function && !nl_h_custody_if_body(arm, other_body, &function));
+        CHECK(arm && arm != nl_checked_if_arm(other_body, id, i));
         const NLCheckedNodeView *root =
             nl_checked_node_view(arm, nl_checked_root(arm));
         CHECK(root && root->result_count == 1 && root->type == choice->type &&
@@ -114,9 +112,7 @@ static bool observe(const NLCheckedFragment *main, NLCheckedNodeId call,
 
 static bool check_join(const NLCheckedFragment *entry)
 {
-    CHECK(nl_h_custody_validate(entry) &&
-          nl_h_custody_result_valid(entry, nl_checked_root(entry)) &&
-          nl_h_custody_result_world_present(entry, nl_checked_root(entry)));
+    CHECK(nl_h_custody_validate(entry) && nl_h_custody_entry_sealed(entry));
     const NLCheckedFragment *main =
         nl_checked_call_body(entry, nl_checked_root(entry));
     CHECK(main);

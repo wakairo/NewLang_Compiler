@@ -44,7 +44,8 @@ static bool run(const char *path, bool check)
         }
         calls = 0;
         injecting = true;
-        int result = compile_v0_to(path, check, NULL, output);
+        int result = compile_v0_to_with_contracts(path, check, output, NULL,
+                                                  false, NULL);
         injecting = false;
         long length = ftell(output);
         if (fclose(output) || (length != 0) != (!check && result == 0) ||

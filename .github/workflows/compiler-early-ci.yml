@@ -47,35 +47,26 @@ jobs:
         run: |
           . .deps/activate.sh
           cmake --build build --parallel "$(nproc)"
-      - name: Existing 68 CTests (success permits next work, not merge)
+      - name: Existing 50 CTests (success permits next work, not merge)
         shell: bash
         run: |
           set -euo pipefail
           . .deps/activate.sh
           names=(
-            source.unit lexer.unit parser_type.unit
-            parser_expression.unit parser_loan.unit parser_ownership.unit
-            parser_limits.unit parser_diagnostics.unit semantic_type.unit
-            semantic_value_use.unit semantic_domain.unit semantic_transition.unit
-            semantic_loan.unit semantic_failure.unit raw_claim.unit
-            raw_access.unit raw_current.unit raw_failure.unit
-            raw_reborrow.unit raw_partition.unit raw_storage_cycle.integration
-            local_root_evidence.unit local_root_direct_write_root.unit local_root_negatives.unit
-            local_root_conflict.unit local_root_failures.unit local_root_resource.unit
-            fixed_field_state.unit fixed_field_evidence.unit fixed_field_dependencies.unit
-            fixed_field_negatives.unit fixed_field_failures.unit recursive_type_identity.unit
-            recursive_type_source.unit recursive_type_cycle.unit recursive_type_negatives.unit
-            recursive_type_failures.unit typed_owner_definition.unit typed_owner_evidence.unit
-            typed_owner_precision.unit typed_owner_faults.unit node_join_same_locator_public_proof.unit
-            node_join_public_negative.unit node_join_owned_poison.unit node_join_public_oom.unit
+            source.unit lexer.unit parser_type.unit parser_expression.unit parser_loan.unit
+            parser_ownership.unit parser_limits.unit parser_diagnostics.unit semantic_type.unit
+            semantic_value_use.unit semantic_domain.unit semantic_transition.unit semantic_loan.unit
+            semantic_failure.unit raw_claim.unit raw_access.unit raw_current.unit raw_failure.unit
+            raw_reborrow.unit raw_partition.unit raw_storage_cycle.integration local_root_evidence.unit
+            local_root_direct_write_root.unit local_root_negatives.unit local_root_conflict.unit
+            local_root_failures.unit local_root_resource.unit fixed_field_state.unit
+            fixed_field_evidence.unit fixed_field_dependencies.unit fixed_field_negatives.unit
+            fixed_field_failures.unit recursive_type_identity.unit recursive_type_source.unit
+            recursive_type_cycle.unit recursive_type_negatives.unit recursive_type_failures.unit
             source_lexer.integration source_parser.integration source_semantic.integration
             cli.check_source local_root_checked_c.integration fixed_field_checked_c.integration
-            p517_r516_composition_native.integration p1208_negative.unit p1193_90-wrong-return-type_boundary.unit
-            p1193_91-helper-break_boundary.unit p1193_95-mixed-result-binding_boundary.unit p1117_native.integration
-            p1123_native.integration p1133_native.integration p1158_native.integration
-            p1152_native.integration p1208_combined_source.unit p1208_oom.unit
-            p1123_11-prefix-current_current.unit p1123_11-prefix-current_oom.unit p1193_signature_return_auth.unit
-            p1193_signature_oom.unit p9_exit.unit
+            p1208_negative.unit p9_exit.unit p2596_kept_0.integration p2596_kept_1.integration
+            p2596_kept_2.integration p2596_kept_3.integration p2596_ordinary.integration
           )
           regex="^($(IFS='|'; echo "${names[*]}"))$"
           regex=${regex//./\\.}

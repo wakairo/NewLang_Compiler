@@ -20,8 +20,8 @@ static bool view(const char *path)
         const NLCheckedNodeView *init = nl_checked_node_view(f, v->initializer);
         const NLCheckedNodeView *r = nl_checked_node_view(f, v->first_argument);
         CHECK(init && r);
-        if (nl_semantic_recursive_local_type(c, r->type)) {
-            CHECK(count < 2 && init->kind == NL_CHECKED_AGGREGATE);
+        if (init->kind == NL_CHECKED_AGGREGATE) {
+            CHECK(count < 2);
             NLSemanticBindingView b;
             NLSemanticPlaceView p;
             CHECK(nl_semantic_binding_view(c, r->symbol, &b) &&

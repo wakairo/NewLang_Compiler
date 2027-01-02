@@ -288,17 +288,6 @@ typedef enum {
     NL_OWNER_FINALIZE_DOMAIN,
     NL_OWNER_END_REGION
 } NLTypedOwnerStep;
-enum {
-    NL_OWNER_CURRENT_ROOT = 1u,
-    NL_OWNER_PROVENANCE_ACCESS = 2u,
-    NL_OWNER_MATCH_REGION = 4u,
-    NL_OWNER_MATCH_DOMAIN = 8u,
-    NL_OWNER_FULL_OCCUPANCY = 16u,
-    NL_OWNER_SCOPE_COMPATIBILITY = 32u,
-    NL_OWNER_FULL_RECOVERY = 64u,
-    NL_OWNER_AFFINE_TRANSFER = 128u,
-    NL_OWNER_ALL_REQUIREMENTS = 255u
-};
 typedef struct {
     bool definition_checked;
     NLTypeId target;
@@ -306,11 +295,6 @@ typedef struct {
     size_t step_count;
     NLTypedOwnerStep steps[5];
 } NLTypedOwnerDefinition;
-
-/* Read-only owned-definition evidence; false outside this closed profile.
- * Definition checking never discharges the entry requirements. */
-bool nl_semantic_function_applicability(const NLSemanticContext *, size_t,
-                                        NLTypedOwnerDefinition *);
 
 /* Implementation budgets, not NewLang limits. */
 #define NL_SEMANTIC_MAX_ENTRIES 4096
@@ -343,11 +327,6 @@ bool nl_semantic_type_view(const NLSemanticContext *, NLTypeId,
                            NLSemanticTypeView *);
 /* Header-only observation; does not expose incomplete shape/properties. */
 bool nl_semantic_type_completion(const NLSemanticContext *, NLTypeId, bool *);
-/* Read-only observation of the completed bounded §16.3 recursive shape.
- * Does not create a type, value, provenance or layout guarantee. */
-bool nl_semantic_recursive_local_type(const NLSemanticContext *, NLTypeId);
-bool nl_semantic_recursive_link_types(const NLSemanticContext *, NLTypeId,
-                                      NLTypeId *pointer);
 bool nl_semantic_binding_view(const NLSemanticContext *, NLSymbolId,
                               NLSemanticBindingView *);
 bool nl_semantic_value_view(const NLSemanticContext *, NLValueId,

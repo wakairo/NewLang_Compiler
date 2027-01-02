@@ -1,0 +1,6215 @@
+=== allocated_node-1 from fixtures/allocated_node_semantic.nl
+@0 3
+|struct Cell {
+|    link: Option<ptr<Cell>>,
+|    datum: u8,
+@6 7
+|match try_allocate_one<Cell>() {
+@12 13
+|        let empty = into_slot<Cell>(raw);
+@17 18
+|                Cell { link: Option<ptr<Cell>>::None, datum: u8(2) },
+@22 25
+|        let head = Cell {
+|            link: Option<ptr<Cell>>::None,
+|            datum: u8(1)
+@27 29
+|        let old_none = loan_write(head@link) { |w|
+|            replace(w, Option<ptr<Cell>>::Some(tail))
+@31 32
+|        let observed = head@link;
+@42 44
+|        let old_some = loan_write(head@link) { |w|
+|            replace(w, Option<ptr<Cell>>::None)
+@49 50
+|        let full_raw = erase_slot<Cell>(empty_again);
+=== allocated_node-2 from fixtures/allocated_node_semantic.nl
+@33 34
+@40 40
+|            None => {unit},
+=== allocated_node-3 from fixtures/allocated_node_semantic.nl
+@17 18
+|                Node { next: Option<ptr<Node>>::None, payload: u8(37) },
+@24 25
+|            payload: u8(11)
+=== allocated_node-4 from fixtures/allocated_node_semantic.nl
+@36 37
+|                    let access = ref_from_ptr(read, tail, stable);
+=== allocated_node-5 from allocated_node-4
+@36 37
+|                    let borrowed=stable; let access=ref_from_ptr(read,q,borrowed);
+=== allocated_node-6 from fixtures/allocated_node_semantic.nl
+@33 34
+|            None => { assert(false); unit },
+@35 36
+|                let payload = loan_read(life) { |stable|
+@37 39
+|                    read(access@payload)
+|                };
+|                assert(payload == u8(2));
+|                unit
+@46 46
+|        match head@next { None => { unit }, Some(rest) => { assert(false); unit }, };
+=== c-1 from nothing
+@0 0
+|/* existing complete output */
+=== five_root-1 from generated/p2443/7fd909c6ae50.nl
+@9 12
+@19 19
+|                    child: Option<ptr<Node>>::None,
+@21 22
+@42 42
+|                            child: Option<ptr<Node>>::None,
+@44 45
+@71 71
+|                                    child: Option<ptr<Node>>::None,
+@73 74
+@106 106
+|                                            child: Option<ptr<Node>>::None,
+@108 109
+@113 134
+@141 141
+|                                                    child: Option<ptr<Node>>::None,
+@143 144
+@209 209
+|                                        None => {
+|                                            let empty_C = loan_exclusive_read(life_C) { |ending_C|
+|                                                destroy(ptr_C, ending_C)
+|                                            };
+|                                            let full_C = erase_slot<Node>(empty_C);
+|                                            finalize_domain(life_C);
+|                                            deallocate(allocation_C, full_C);
+|                                            let empty_B = loan_exclusive_read(life_B) { |ending_B|
+|                                                destroy(ptr_B, ending_B)
+|                                            };
+|                                            let full_B = erase_slot<Node>(empty_B);
+|                                            finalize_domain(life_B);
+|                                            deallocate(allocation_B, full_B);
+|                                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                                destroy(ptr_A, ending_A)
+|                                            };
+|                                            let full_A = erase_slot<Node>(empty_A);
+|                                            finalize_domain(life_A);
+|                                            deallocate(allocation_A, full_A);
+|                                            let empty_src = loan_exclusive_read(life_src) { |ending_src|
+|                                                destroy(ptr_src, ending_src)
+|                                            };
+|                                            let full_src = erase_slot<Node>(empty_src);
+|                                            finalize_domain(life_src);
+|                                            deallocate(allocation_src, full_src);
+|                                            unit
+|                                        },
+@217 217
+|        None => {
+|            unit
+|        },
+=== five_root-2 from fixtures/five_root_three_field.nl
+@161 162
+|                                                    Option<ptr<Node>>::Some(ptr_B))
+=== five_root-3 from five_root-2
+@0 4
+|struct Cell {
+|    next: Option<ptr<Cell>>,
+|    prev: Option<ptr<Cell>>,
+|    child: Option<ptr<Cell>>,
+@8 9
+|    match try_allocate_one<Cell>() {  // independent allocation site 1: src
+@15 22
+|            let vacant_src = into_slot<Cell>(raw);
+|            let domain_src = lifetime_domain();
+|            let pointer_src = loan_read(domain_src) { |stable_src|
+|                initialize(vacant_src, Cell {
+|                    prev: Option<ptr<Cell>>::None,
+|                    next: Option<ptr<Cell>>::None,
+|                    child: Option<ptr<Cell>>::None,
+@25 26
+|            match try_allocate_one<Cell>() {  // independent allocation site 2: A
+@27 29
+|                    let empty_src = loan_exclusive_read(domain_src) { |ending_src|
+|                        destroy(pointer_src, ending_src)
+@30 32
+|                    let full_src = erase_slot<Cell>(empty_src);
+|                    finalize_domain(domain_src);
+@38 45
+|                    let vacant_A = into_slot<Cell>(raw);
+|                    let domain_A = lifetime_domain();
+|                    let pointer_A = loan_read(domain_A) { |stable_A|
+|                        initialize(vacant_A, Cell {
+|                            prev: Option<ptr<Cell>>::None,
+|                            next: Option<ptr<Cell>>::None,
+|                            child: Option<ptr<Cell>>::None,
+@48 64
+|                    match try_allocate_one<Cell>() {  // independent allocation site 3: B
+@67 74
+|                            let vacant_B = into_slot<Cell>(raw);
+|                            let domain_B = lifetime_domain();
+|                            let pointer_B = loan_read(domain_B) { |stable_B|
+|                                initialize(vacant_B, Cell {
+|                                    prev: Option<ptr<Cell>>::None,
+|                                    next: Option<ptr<Cell>>::None,
+|                                    child: Option<ptr<Cell>>::None,
+@77 78
+|                            match try_allocate_one<Cell>() {  // independent allocation site 4: C
+@79 81
+|                                    let empty_B = loan_exclusive_read(domain_B) { |ending_B|
+|                                        destroy(pointer_B, ending_B)
+@82 84
+|                                    let full_B = erase_slot<Cell>(empty_B);
+|                                    finalize_domain(domain_B);
+@85 87
+|                                    let empty_A = loan_exclusive_read(domain_A) { |ending_A|
+|                                        destroy(pointer_A, ending_A)
+@88 90
+|                                    let full_A = erase_slot<Cell>(empty_A);
+|                                    finalize_domain(domain_A);
+@91 93
+|                                    let empty_src = loan_exclusive_read(domain_src) { |ending_src|
+|                                        destroy(pointer_src, ending_src)
+@94 96
+|                                    let full_src = erase_slot<Cell>(empty_src);
+|                                    finalize_domain(domain_src);
+@102 109
+|                                    let vacant_C = into_slot<Cell>(raw);
+|                                    let domain_C = lifetime_domain();
+|                                    let pointer_C = loan_read(domain_C) { |stable_C|
+|                                        initialize(vacant_C, Cell {
+|                                            prev: Option<ptr<Cell>>::None,
+|                                            next: Option<ptr<Cell>>::None,
+|                                            child: Option<ptr<Cell>>::None,
+@112 113
+|                                    match try_allocate_one<Cell>() {  // independent allocation site 5: dst
+@114 116
+|                                            let empty_C = loan_exclusive_read(domain_C) { |ending_C|
+|                                                destroy(pointer_C, ending_C)
+@117 119
+|                                            let full_C = erase_slot<Cell>(empty_C);
+|                                            finalize_domain(domain_C);
+@120 122
+|                                            let empty_B = loan_exclusive_read(domain_B) { |ending_B|
+|                                                destroy(pointer_B, ending_B)
+@123 125
+|                                            let full_B = erase_slot<Cell>(empty_B);
+|                                            finalize_domain(domain_B);
+@126 128
+|                                            let empty_A = loan_exclusive_read(domain_A) { |ending_A|
+|                                                destroy(pointer_A, ending_A)
+@129 131
+|                                            let full_A = erase_slot<Cell>(empty_A);
+|                                            finalize_domain(domain_A);
+@132 134
+|                                            let empty_src = loan_exclusive_read(domain_src) { |ending_src|
+|                                                destroy(pointer_src, ending_src)
+@135 137
+|                                            let full_src = erase_slot<Cell>(empty_src);
+|                                            finalize_domain(domain_src);
+@143 150
+|                                            let vacant_dst = into_slot<Cell>(raw);
+|                                            let domain_dst = lifetime_domain();
+|                                            let pointer_dst = loan_read(domain_dst) { |stable_dst|
+|                                                initialize(vacant_dst, Cell {
+|                                                    prev: Option<ptr<Cell>>::None,
+|                                                    next: Option<ptr<Cell>>::None,
+|                                                    child: Option<ptr<Cell>>::None,
+@153 155
+|                                            let old_src_child = loan_read(domain_src) { |stable_src_child|
+|                                                let w_src_child = ref_from_ptr(write, pointer_src, stable_src_child);
+@156 157
+|                                                    Option<ptr<Cell>>::Some(pointer_A))
+@158 160
+|                                            let old_A_prev = loan_read(domain_A) { |stable_A_prev|
+|                                                let w_A_prev = ref_from_ptr(write, pointer_A, stable_A_prev);
+@161 162
+|                                                    Option<ptr<Cell>>::Some(pointer_C))
+@163 165
+|                                            let old_A_next = loan_read(domain_A) { |stable_A_next|
+|                                                let w_A_next = ref_from_ptr(write, pointer_A, stable_A_next);
+@166 167
+|                                                    Option<ptr<Cell>>::Some(pointer_B))
+@168 170
+|                                            let old_B_prev = loan_read(domain_B) { |stable_B_prev|
+|                                                let w_B_prev = ref_from_ptr(write, pointer_B, stable_B_prev);
+@171 172
+|                                                    Option<ptr<Cell>>::Some(pointer_A))
+@173 175
+|                                            let old_B_next = loan_read(domain_B) { |stable_B_next|
+|                                                let w_B_next = ref_from_ptr(write, pointer_B, stable_B_next);
+@176 177
+|                                                    Option<ptr<Cell>>::Some(pointer_C))
+@178 180
+|                                            let old_C_prev = loan_read(domain_C) { |stable_C_prev|
+|                                                let w_C_prev = ref_from_ptr(write, pointer_C, stable_C_prev);
+@181 182
+|                                                    Option<ptr<Cell>>::Some(pointer_B))
+@183 185
+|                                            let empty_dst = loan_exclusive_read(domain_dst) { |ending_dst|
+|                                                destroy(pointer_dst, ending_dst)
+@186 188
+|                                            let full_dst = erase_slot<Cell>(empty_dst);
+|                                            finalize_domain(domain_dst);
+@189 191
+|                                            let empty_C = loan_exclusive_read(domain_C) { |ending_C|
+|                                                destroy(pointer_C, ending_C)
+@192 194
+|                                            let full_C = erase_slot<Cell>(empty_C);
+|                                            finalize_domain(domain_C);
+@195 197
+|                                            let empty_B = loan_exclusive_read(domain_B) { |ending_B|
+|                                                destroy(pointer_B, ending_B)
+@198 200
+|                                            let full_B = erase_slot<Cell>(empty_B);
+|                                            finalize_domain(domain_B);
+@201 203
+|                                            let empty_A = loan_exclusive_read(domain_A) { |ending_A|
+|                                                destroy(pointer_A, ending_A)
+@204 206
+|                                            let full_A = erase_slot<Cell>(empty_A);
+|                                            finalize_domain(domain_A);
+@207 209
+|                                            let empty_src = loan_exclusive_read(domain_src) { |ending_src|
+|                                                destroy(pointer_src, ending_src)
+@210 212
+|                                            let full_src = erase_slot<Cell>(empty_src);
+|                                            finalize_domain(domain_src);
+@218 218
+|                        },
+|                        None => {
+|                            let empty_A = loan_exclusive_read(domain_A) { |ending_A|
+|                                destroy(pointer_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Cell>(empty_A);
+|                            finalize_domain(domain_A);
+|                            deallocate(allocation_A, full_A);
+|                            let empty_src = loan_exclusive_read(domain_src) { |ending_src|
+|                                destroy(pointer_src, ending_src)
+|                            };
+|                            let full_src = erase_slot<Cell>(empty_src);
+|                            finalize_domain(domain_src);
+|                            deallocate(allocation_src, full_src);
+|                            unit
+=== five_root-4 from p1393/sources/P2-C-live-current-tail-read.nl
+@79 86
+|                                                                        let empty_A = loan_exclusive_read(life_A) { |ending_A|
+@153 156
+@185 220
+=== five_root-5 from p1393/sources/P2-C-live-current-tail-read.nl
+@50 57
+|                                                        let empty_src = loan_exclusive_read(life_src) { |ending_src|
+@153 156
+@185 220
+=== five_root-6 from p1393/sources/P2-C-live-current-tail-read.nl
+@27 34
+|                                        unit
+@153 156
+@185 220
+=== five_root-7 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@158 159
+|                                                replace(ptr_src@child,
+@185 220
+=== five_root-8 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@157 158
+|                                                let w_src_child = ref_from_ptr(write, ptr_A, stable_src_child);
+@185 220
+=== five_root-9 from five_root-8
+@154 155
+|                                                let w_src_child = ref_from_ptr(read, ptr_src, stable_src_child);
+=== five_root-10 from p1393/sources/P2-C-live-current-tail-read.nl
+@9 12
+@49 64
+@153 156
+@185 220
+@257 257
+|                        None => {
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+|                            let empty_src = loan_exclusive_read(life_src) { |ending_src|
+|                                destroy(ptr_src, ending_src)
+|                            };
+|                            let full_src = erase_slot<Node>(empty_src);
+|                            finalize_domain(life_src);
+|                            deallocate(allocation_src, full_src);
+|                            unit
+|                        },
+@261 261
+|        None => {
+|            unit
+|        },
+=== five_root-11 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@168 170
+|                                                replace(w_A_next@prev,
+|                                                    Option<ptr<Node>>::Some(ptr_C))
+@185 220
+=== five_root-12 from p1393/sources/P2-C-live-current-tail-read.nl
+@55 56
+|                            deallocate(allocation_src, full_A);
+@153 156
+@185 220
+=== five_root-13 from p1393/sources/P2-C-live-current-tail-read.nl
+@84 85
+|                                    deallocate(allocation_src, full_B);
+@153 156
+@185 220
+=== five_root-14 from p1393/sources/P2-C-live-current-tail-read.nl
+@119 120
+|                                            deallocate(allocation_src, full_C);
+@153 156
+@185 220
+=== five_root-15 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@158 159
+|                                                replace(w_src_child@unknown,
+@185 220
+=== five_root-16 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@158 159
+|                                                replace(w_src_child@payload,
+@185 220
+=== five_root-17 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@168 169
+|                                                let alias=w_A_next;replace(alias@next,
+@185 220
+=== five_root-18 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@159 160
+|                                                    Option<ptr<Node>>::Some(ptr_A));w_src_child@child
+@185 220
+=== five_root-19 from p1393/sources/P2-C-live-current-tail-read.nl
+@14 15
+|            let allocation_src=allocation;let duplicate=allocation;
+@153 156
+@185 220
+=== five_root-20 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@186 223
+|                                            let empty_dst = loan_read(life_dst) { |held| loan_exclusive_read(life_dst) { |ending_dst|
+|                                                destroy(ptr_dst, ending_dst)}
+=== five_root-21 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@186 221
+@226 227
+|                                            deallocate(allocation_dst, full_dst);deallocate(allocation_dst,full_dst);
+=== five_root-22 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 156
+@185 220
+@263 264
+|struct Other{next:Option<ptr<Other>>,payload:u8}
+=== five_root-23 from p1393/sources/P2-C-live-current-tail-read.nl
+@153 157
+|                                            match try_allocate_one<Node>(){None=>{unit},Some(extra)=>{unit}};let old_src_child = loan_read(life_src) { |stable_src_child|
+@185 220
+=== five_root-24 from five_root-22
+@186 187
+|                                            loan_read(life_dst){|stable|let r=ref_from_ptr(read,ptr_dst,stable);read(r@child)};let full_dst = erase_slot<Node>(empty_dst);
+@225 226
+|
+=== five_root-25 from five_root-17
+@165 166
+|                                                let field=w_A_next@prev;match field {None=>{unit},Some(payload_ref)=>{replace(w_A_next@prev,Option<ptr<Node>>::None);unit}};replace(w_A_next@next,
+=== five_root-26 from five_root-3
+@19 19
+|                    next: Option<ptr<Cell>>::None,
+@20 21
+@42 42
+|                            next: Option<ptr<Cell>>::None,
+@43 44
+@49 49
+|                        None => {
+|                            let empty_A = loan_exclusive_read(domain_A) { |ending_A|
+|                                destroy(pointer_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Cell>(empty_A);
+|                            finalize_domain(domain_A);
+|                            deallocate(allocation_A, full_A);
+|                            let empty_src = loan_exclusive_read(domain_src) { |ending_src|
+|                                destroy(pointer_src, ending_src)
+|                            };
+|                            let full_src = erase_slot<Cell>(empty_src);
+|                            finalize_domain(domain_src);
+|                            deallocate(allocation_src, full_src);
+|                            unit
+|                        },
+@56 56
+|                                    next: Option<ptr<Cell>>::None,
+@57 58
+@91 91
+|                                            next: Option<ptr<Cell>>::None,
+@92 93
+@132 132
+|                                                    next: Option<ptr<Cell>>::None,
+@133 134
+@204 219
+=== live_tail-1 from fixtures/live_tail_handoff.nl
+@7 11
+=== live_tail-2 from fixtures/live_tail_handoff.nl
+@0 1
+|struct Cell { link: Option<ptr<Cell>>, datum: u8, }
+@2 6
+|fn release_cell(
+|    p_arg: ptr<Cell>,
+|    a_arg: Allocation,
+|    d_arg: LifetimeDomain
+@7 9
+|    loan_read(d_arg) { |stable_t|
+|        let root_r = ref_from_ptr(read, p_arg, stable_t);
+@12 14
+|    let empty_t = loan_exclusive_read(d_arg) { |ending_t|
+|        destroy(p_arg, ending_t)
+@15 18
+|    let full_t = erase_slot<Cell>(empty_t);
+|    finalize_domain(d_arg);
+|    deallocate(a_arg, full_t);
+@22 23
+|    match try_allocate_one<Cell>() {
+@27 28
+|            let vacant_h = into_slot<Cell>(raw);
+@32 33
+|                    Cell { link: Option<ptr<Cell>>::None, datum: u8(1) },
+@37 38
+|            match try_allocate_one<Cell>() {
+@42 43
+|                    let full_h = erase_slot<Cell>(empty_h);
+@50 51
+|                    let vacant_t = into_slot<Cell>(raw);
+@55 56
+|                            Cell { link: Option<ptr<Cell>>::None, datum: u8(2) },
+@62 63
+|                        replace(root_w@link, Option<ptr<Cell>>::Some(ptr_t))
+@66 67
+|                        read(root_r@link)
+@80 81
+|                        replace(root_w2@link, Option<ptr<Cell>>::None)
+@83 84
+|                    release_cell(ptr_t, allocation_t, life_t);
+@88 89
+|                    let full_h = erase_slot<Cell>(empty_h);
+=== live_tail-3 from fixtures/live_tail_handoff.nl
+@7 8
+|    let payload = loan_read(tail_life) { |stable_t|
+@9 10
+|        read(root_r@payload)
+@11 11
+|    assert(payload == u8(2));
+=== node_initial-1 from fixtures/two_allocation_no_links.nl
+@1 56
+|fn main()->unit{let p={let dead=Node{next:Option<ptr<Node>>::None,payload:u8(7)};loan_read(dead){|r|ptr_from_ref(r)}};loan_read_ptr(p){|r|unit};unit}
+=== node_initial-2 from fixtures/node_initial_some.nl
+@3 4
+|    let peer_ptr=loan_read(seed){|stable|stable};
+=== node_initial-3 from fixtures/node_initial_none.nl
+@4 5
+|    let item=Node{next:Option<ptr<Node>>::Some(u8(3)),payload:u8(61)};
+=== node_initial-4 from fixtures/node_initial_none.nl
+@4 5
+|    let alias=peer_ptr;
+|    let item=Node{next:Option<ptr<Node>>::Some(alias),payload:u8(61)};
+=== north_star-1 from p517/second_write.nl
+@1 15
+|fn main()->unit{let p=Pair{left:u8(7)};unit}
+=== north_star-2 from p517/second_write.nl
+@1 15
+|fn main()->unit{let p=Pair{left:u8(7),nope:u8(9)};unit}
+=== north_star-3 from p517/second_write.nl
+@1 15
+|fn main()->unit{let p=Pair{left:u8(7),left:u8(9)};unit}
+=== north_star-4 from p517/second_write.nl
+@1 15
+|fn main()->unit{let p=Pair{left:u8(7),right:u8(9)};let Pair{left,nope}=p;unit}
+=== north_star-5 from p517/second_write.nl
+@1 16
+|fn value()->u8{u8(7)}fn main()->unit{let p=Pair{left:value(),right:u8(9)};unit}
+=== north_star-6 from north_star-2
+@1 2
+|fn main()->unit{let p=Pair{right:u8(9),left:u8(7)};let Pair{right,left}=p;right;left;unit}
+=== north_star-7 from north_star-2
+@1 2
+|fn main()->unit{let p=Pair{left:u8(7),right:u8(9),};let Pair{left,right}=p;left;right;unit}
+=== north_star-8 from nothing
+@0 0
+|struct Record{typedef:u8,enum:u8}fn main()->unit{let p=Record{enum:u8(9),typedef:u8(7)};let Record{typedef,enum}=p;typedef;enum;unit}
+=== north_star-9 from north_star-2
+@1 2
+|fn main()->unit{let p=Pair{left:u8(7),right:u8(9)};{let Pair{left,right}=p;left;right;unit};let Pair{left,right}=p;left;right;unit}
+=== p1098-1 from nothing
+@0 0
+|P1098 unchanged named output on failure ÿ
+=== p1107-1 from nothing
+@0 0
+|P1107 preserve original named bytes ÿ
+=== p1117-1 from nothing
+@0 0
+|P1117-C217 named output preserved ÿ
+=== p1117-2 from nothing
+@0 0
+|P1117 preserved named bytes ÿ
+=== p1117-3 from p1117/sources/11-unsupported-two-arguments.nl
+@5 6
+|    let result = select_two(usize(257), usize(1));
+=== p1123-1 from nothing
+@0 0
+|previous output
+=== p1123-2 from nothing
+@0 0
+|P1123 original named bytes ÿ
+=== p1133-1 from nothing
+@0 0
+|C222 original named bytes ÿ
+=== p1133-2 from nothing
+@0 0
+|C222 rejection named bytes ÿ
+=== p1146-1 from nothing
+@0 0
+|C226 immutable named output
+=== p1152-1 from nothing
+@0 0
+|C228 immutable named output
+=== p1152-2 from p1152/sources/82-different-child-control.nl
+@11 12
+|    let decision = copied < usize(14);
+=== p1158-1 from nothing
+@0 0
+|C232 immutable named output
+=== p1158-2 from p1158/sources/82-extra-return-control.nl
+@7 8
+| let decision=copied < usize(17);
+=== p1169-1 from nothing
+@0 0
+|C238 named-output sentinel
+=== p1176-1 from nothing
+@0 0
+|C243 named-output sentinel
+=== p1184-1 from nothing
+@0 0
+|C245 named-output sentinel
+=== p1188-1 from nothing
+@0 0
+|C250a original named sentinel
+=== p1188-2 from nothing
+@0 0
+|C254 original named sentinel
+=== p1188-3 from nothing
+@0 0
+|C247 original named-output sentinel
+=== p1193-1 from nothing
+@0 0
+|C256 old named output
+=== p1193-2 from nothing
+@0 0
+|prospective positive target
+=== p1208-1 from nothing
+@0 0
+|P1208 named original
+=== p1393-1 from nothing
+@0 0
+|/* pre-existing output */
+=== p1393-2 from p1393/sources/P2-C-live-current-tail-read.nl
+@215 216
+|                                                        let b_reader = ref_from_ptr(read, ptr_B, stable_B_cached);
+=== p1393-3 from generated/p1393/0ad012f7cd1b.nl
+@221 221
+|                                            let empty_C = loan_exclusive_read(life_C) { |ending_C|
+|                                                destroy(ptr_C, ending_C)
+|                                            };
+|                                            let full_C = erase_slot<Node>(empty_C);
+|                                            finalize_domain(life_C);
+|                                            deallocate(allocation_C, full_C);
+=== p1393-4 from generated/p1393/0ad012f7cd1b.nl
+@209 209
+|                                            let empty_C = loan_exclusive_read(life_C) { |ending_C|
+|                                                destroy(ptr_C, ending_C)
+|                                            };
+|                                            let full_C = erase_slot<Node>(empty_C);
+|                                            finalize_domain(life_C);
+|                                            deallocate(allocation_C, full_C);
+=== p1531-1 from nothing
+@0 0
+|P1531 C1213 untouched named output
+=== p1544-1 from p1544/source/C-guarded.nl
+@8 9
+|fn answer() -> usize {
+@13 13
+|fn main() -> unit {
+|    answer();
+|    unit
+|}
+|
+=== p1544-2 from nothing
+@0 0
+|P1544 ORIGINAL OUTPUT
+=== p1549-1 from nothing
+@0 0
+|existing C17 output
+=== p1561-1 from nothing
+@0 0
+|P1561 pre-existing named output
+=== p1567-1 from nothing
+@0 0
+|P1567 existing named target 
+=== p1572-1 from nothing
+@0 0
+|P1572 existing named target 
+=== p1592-1 from nothing
+@0 0
+|keep the named output 
+=== p1605-1 from nothing
+@0 0
+|keep original output 
+=== p1605-2 from nothing
+@0 0
+|retain named C output ‰
+=== p1628-1 from nothing
+@0 0
+|keep existing named output 
+=== p1673-1 from nothing
+@0 0
+|old output
+=== p1673-2 from nothing
+@0 0
+|keep original named output
+=== p1682-1 from nothing
+@0 0
+|/* original C17 output */
+=== p1699-1 from p1699/source/unit-addition.nl
+@9 9
+|fn answer() -> usize {
+|    let bytes = stripe_bytes(usize(8));
+|    let observed = bytes;
+|    observed
+|}
+|
+@10 15
+|    answer();
+=== p1703-1 from p1703/source/known-actual.nl
+@9 9
+|fn answer() -> usize {
+|    let size = wire_size(usize(496));
+|    let saved = size;
+|    saved
+|}
+|
+@10 16
+|    answer();
+=== p1707-1 from nothing
+@0 0
+|/* preserve original C17 output */
+=== p1718-1 from nothing
+@0 0
+|/* preserved output */
+=== p1863-1 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@230 236
+=== p1863-2 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@7 9
+|fn update_cache(entry: ref<write, Node>, new_tail: ptr<Node>) -> Option<ptr<Node>> {
+|    replace(entry@prev, Option<ptr<Node>>::Some(new_tail))
+@167 168
+|                                                update_cache(w_A_prev, ptr_C)
+@202 203
+|                                                update_cache(w_A_unlink, ptr_B)
+=== p1863-3 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@218 219
+|                                                        let b_reader = ref_from_ptr(read, ptr_B, stable_B_cached);
+=== p1863-4 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@167 168
+|                                                replace_cached_tail(w_A_prev, ptr_B)
+=== p1863-5 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@118 118
+|                                            let empty_B = loan_exclusive_read(life_B) { |ending_B|
+|                                                destroy(ptr_B, ending_B)
+|                                            };
+|                                            let full_B = erase_slot<Node>(empty_B);
+|                                            finalize_domain(life_B);
+|                                            deallocate(allocation_B, full_B);
+@124 130
+=== p1863-6 from p1863-1
+@208 208
+|                                            let empty_C = loan_exclusive_read(life_C) { |ending_C|
+|                                                destroy(ptr_C, ending_C)
+|                                            };
+|                                            let full_C = erase_slot<Node>(empty_C);
+|                                            finalize_domain(life_C);
+|                                            deallocate(allocation_C, full_C);
+=== p1863-7 from p1863-1
+@224 224
+|                                            let empty_C = loan_exclusive_read(life_C) { |ending_C|
+|                                                destroy(ptr_C, ending_C)
+|                                            };
+|                                            let full_C = erase_slot<Node>(empty_C);
+|                                            finalize_domain(life_C);
+|                                            deallocate(allocation_C, full_C);
+=== p1863-8 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@8 9
+|    replace(head@next, Option<ptr<Node>>::Some(tail))
+=== p1863-9 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@217 218
+|                                                    let observed_B_next = loan_read(life_C) { |stable_B_cached|
+=== p1863-10 from p1863-6
+@208 208
+|                                            let cached_tail_while_C_live = loan_read(life_A) { |stable_A_cached|
+|                                                let a_reader = ref_from_ptr(read, ptr_A, stable_A_cached);
+|                                                read(a_reader@prev)
+|                                            };
+@214 218
+=== p1863-11 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@83 83
+|                                    let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                        destroy(ptr_A, ending_A)
+|                                    };
+|                                    let full_A = erase_slot<Node>(empty_A);
+|                                    finalize_domain(life_A);
+|                                    deallocate(allocation_A, full_A);
+@89 95
+=== p1863-12 from p1393/sources/P3-C-live-shared-tail-writer.nl
+@54 54
+|                            let empty_src = loan_exclusive_read(life_src) { |ending_src|
+|                                destroy(ptr_src, ending_src)
+|                            };
+|                            let full_src = erase_slot<Node>(empty_src);
+|                            finalize_domain(life_src);
+|                            deallocate(allocation_src, full_src);
+@60 66
+=== p1863-13 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@153 154
+|                                                    child: Option<ptr<Node>>::Some(ptr_C),
+=== p1863-14 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@152 153
+|                                                    prev: Option<ptr<Node>>::Some(ptr_C),
+=== p1863-15 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@110 111
+|                                            next: Option<ptr<Node>>::Some(ptr_B),
+=== p1863-16 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@151 152
+|                                                    next: Option<ptr<Node>>::Some(ptr_C),
+=== p1863-17 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@112 113
+|                                            child: Option<ptr<Node>>::Some(ptr_B),
+=== p1863-18 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@77 78
+|                                    child: Option<ptr<Node>>::Some(ptr_A),
+=== p1863-19 from p1863-12
+@48 49
+|                            child: Option<ptr<Node>>::Some(ptr_src),
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+=== p1863-20 from p1863-12
+@54 54
+|                            let empty_A = loan_exclusive_read(life_A) { |ending_A|
+|                                destroy(ptr_A, ending_A)
+|                            };
+|                            let full_A = erase_slot<Node>(empty_A);
+|                            finalize_domain(life_A);
+|                            deallocate(allocation_A, full_A);
+@60 66
+@167 168
+|                                                replace(w_A_prev@prev, Option<ptr<Node>>::Some(ptr_C))
+=== p1863-21 from p1863-20
+@202 203
+|                                                replace(w_A_unlink@prev, Option<ptr<Node>>::Some(ptr_B))
+=== p1875-1 from nothing
+@0 0
+|/* existing named output */
+=== p1875-2 from p1875/addr.nl
+@10 14
+|    let size = usize(7);
+|    let bad = x_addr == size;
+=== p1878-1 from nothing
+@0 0
+|/* p1878 named output */
+=== p1931-1 from nothing
+@0 0
+|/* P1931 prior complete C17 output */
+=== p1931-2 from generated/p1931/7d85d7564977.nl
+@0 4
+@5 7
+|    let octet = u8(39);
+@9 10
+|    let bound = usize(112);
+@11 12
+|    let chosen = if (reading < bound) { u8(71) } else { u8(163) };
+=== p1931-3 from p1931-2
+@1 2
+|    let octet = u8(207);
+=== p1931-4 from p1931-2
+@4 5
+|    let bound = usize(39);
+@6 7
+|    let compare = bound == reading;
+|    let flag = compare;
+|    let chosen = if (flag) { u8(71) } else { u8(163) };
+@10 11
+|    return unit;
+=== p1931-5 from p1931-4
+@1 2
+|    let octet = u8(207);
+=== p1931-6 from generated/p1931/7d85d7564977.nl
+@11 12
+|    let chosen = if (reading == bound) { u8(71) } else { u8(163) };
+=== p1931-7 from generated/p1931/7d85d7564977.nl
+@11 12
+|    let chosen = if (bound == reading) { u8(71) } else { u8(163) };
+=== p1931-8 from generated/p1931/7d85d7564977.nl
+@9 10
+|    let bound = usize(112);
+@11 12
+|    let chosen = if (reading < bound) { u8(71) } else { u8(163) };
+=== p1931-9 from p1931-8
+@5 6
+|    let load = usize(64);
+=== p1931-10 from p1931-9
+@11 12
+|    let chosen = if (bound < reading) { u8(71) } else { u8(163) };
+=== p1931-11 from p1931-6
+@5 6
+|    let load = usize(64);
+=== p1931-12 from p1931-7
+@5 6
+|    let load = usize(64);
+=== p1931-13 from p1931-10
+@5 6
+|    let load = usize(63);
+=== p1931-14 from generated/p1931/7d85d7564977.nl
+@11 12
+|    let chosen = if (reading == bound) { sample_octet(load) } else { u8(163) };
+=== p1931-15 from p1931-6
+@8 8
+|    let spare = usize(octet);
+=== p1931-16 from p1931-6
+@6 6
+|    let extra = sample_octet(load);
+=== p1931-17 from generated/p1931/7d85d7564977.nl
+@11 12
+|    let chosen = if (reading == bound) { let first = u8(71); let second = first; u8(71) } else { u8(163) };
+=== p1931-18 from p1931-8
+@11 12
+|    let compare = bound < reading;
+|    let flag = compare;
+|    let chosen = if (flag) { u8(71) } else { u8(163) };
+@15 16
+|    return unit;
+=== p1931-19 from p1931-18
+@5 6
+|    let load = usize(64);
+@9 10
+|    let bound = usize(39);
+@11 12
+|    let compare = bound == reading;
+=== p1931-20 from p1931-18
+@5 6
+|    let load = usize(64);
+=== p1931-21 from p1931-19
+@5 6
+|    let load = usize(63);
+@11 12
+|    let compare = reading == bound;
+=== p1931-22 from p1931-21
+@5 6
+|    let load = usize(64);
+=== p1931-23 from p1931-20
+@11 12
+|    let compare = reading < bound;
+=== p1931-24 from p1931-19
+@5 6
+|    let load = usize(63);
+=== p1931-25 from p1931-23
+@5 6
+|    let load = usize(63);
+=== p1931-26 from p1931-10
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let widened = usize(input);
+|    widened
+@7 8
+|    let quantity = quantity_from_octet(octet);
+=== p1931-27 from p1931-26
+@14 15
+|    let bound = usize(39);
+@16 17
+|    let chosen = if (bound == reading) { u8(71) } else { u8(163) };
+=== p1931-28 from p1931-27
+@10 11
+|    let load = usize(63);
+=== p1931-29 from p1931-26
+@10 11
+|    let load = usize(63);
+=== p1931-30 from p1931-28
+@16 17
+|    let chosen = if (reading == bound) { u8(71) } else { u8(163) };
+=== p1931-31 from p1931-30
+@10 11
+|    let load = usize(64);
+=== p1931-32 from p1931-26
+@16 17
+|    let chosen = if (reading < bound) { u8(71) } else { u8(163) };
+=== p1931-33 from p1931-32
+@10 11
+|    let load = usize(63);
+=== p1931-34 from p1931-32
+@16 17
+|    let compare = bound < reading;
+|    let flag = compare;
+|    let chosen = if (flag) { u8(71) } else { u8(163) };
+@20 21
+|    return unit;
+=== p1931-35 from p1931-34
+@10 11
+|    let load = usize(63);
+@14 15
+|    let bound = usize(39);
+@16 17
+|    let compare = bound == reading;
+=== p1931-36 from p1931-34
+@10 11
+|    let load = usize(63);
+=== p1931-37 from p1931-35
+@10 11
+|    let load = usize(64);
+@16 17
+|    let compare = reading == bound;
+=== p1931-38 from p1931-35
+@10 11
+|    let load = usize(64);
+=== p1931-39 from p1931-34
+@16 17
+|    let compare = reading < bound;
+=== p1931-40 from p1931-39
+@10 11
+|    let load = usize(63);
+=== p1931-41 from p1931-37
+@10 11
+|    let load = usize(63);
+=== p1931-42 from p1931-34
+@14 15
+|    let bound = usize(octet);
+=== p1945-1 from nothing
+@0 0
+|/* complete prior C17 output */
+=== p1945-2 from generated/p1945/d4ce9780432c.nl
+@0 9
+@10 15
+|    let left_byte = u8(29);
+|    let right_byte = u8(29);
+|    let left_wide = usize(left_byte);
+|    let right_wide = usize(right_byte);
+@17 18
+|    let decision = right_seen == left_seen;
+|    let chosen = if (decision) { u8(47) } else { u8(191) };
+@23 24
+|    return unit;
+=== p1945-3 from p1945-2
+@1 3
+|    let left_byte = u8(173);
+|    let right_byte = left_byte;
+|    let right_wide = usize(left_byte);
+@4 5
+@7 8
+|    let decision = left_seen == right_seen;
+=== p1945-4 from generated/p1945/57a9843325ea.nl
+@4 9
+@10 11
+|    let load = usize(104);
+@13 15
+|    let left_wide = usize(left_byte);
+|    let right_wide = usize(right_byte);
+@17 18
+|    let chosen = if (left_seen < right_seen) { u8(47) } else { u8(191) };
+=== p1945-5 from p1945-4
+@8 8
+|    let right_wide = usize(right_byte);
+@9 10
+@12 13
+|    let chosen = if (right_seen < left_seen) { u8(47) } else { u8(191) };
+=== p1945-6 from p1945-4
+@5 6
+|    let load = usize(105);
+@8 8
+|    let right_wide = usize(right_byte);
+@9 10
+=== p1945-7 from p1945-4
+@5 6
+|    let load = usize(105);
+@7 8
+|    let right_byte = u8(29);
+@12 13
+|    let chosen = if (right_seen == left_seen) { u8(47) } else { u8(191) };
+=== p1945-8 from p1945-5
+@5 6
+|    let load = usize(105);
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+=== p1945-9 from p1945-6
+@7 8
+|    let right_byte = u8(29);
+@12 13
+|    let chosen = if (left_seen == right_seen) { u8(47) } else { u8(191) };
+=== p1945-10 from p1945-9
+@5 6
+|    let load = usize(104);
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+=== p1945-11 from p1945-7
+@5 6
+|    let load = usize(104);
+@8 8
+|    let right_wide = usize(right_byte);
+@9 10
+=== p1945-12 from p1945-2
+@0 0
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+|}
+|
+@4 5
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1945-13 from p1945-12
+@8 10
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1945-14 from p1945-3
+@0 0
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+|}
+|
+@4 5
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-15 from p1945-14
+@8 10
+|    let right_wide = quantity_from_octet(left_byte);
+|    let left_wide = usize(left_byte);
+=== p1945-16 from p1945-6
+@12 13
+|    let decision = left_seen < right_seen;
+|    let chosen = if (decision) { u8(47) } else { u8(191) };
+@18 19
+|    return unit;
+=== p1945-17 from p1945-16
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+@12 13
+|    let decision = right_seen < left_seen;
+=== p1945-18 from p1945-16
+@7 8
+|    let right_byte = u8(29);
+@12 13
+|    let decision = left_seen == right_seen;
+=== p1945-19 from p1945-17
+@7 8
+|    let right_byte = u8(29);
+@12 13
+|    let decision = right_seen == left_seen;
+=== p1945-20 from p1945-18
+@5 6
+|    let load = usize(104);
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+=== p1945-21 from p1945-16
+@5 6
+|    let load = usize(104);
+@12 13
+|    let decision = right_seen < left_seen;
+=== p1945-22 from p1945-16
+@5 6
+|    let load = usize(104);
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+=== p1945-23 from p1945-19
+@5 6
+|    let load = usize(104);
+@8 8
+|    let right_wide = usize(right_byte);
+@9 10
+=== p1945-24 from p1945-20
+@5 6
+|    let load = usize(105);
+@13 14
+|    let flag = decision;
+|    let chosen = if (flag) { u8(47) } else { u8(191) };
+=== p1945-25 from p1945-16
+@5 6
+|    let load = usize(104);
+@13 14
+|    let flag = decision;
+|    let chosen = if (flag) { u8(47) } else { u8(191) };
+=== p1945-26 from p1945-25
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+@12 13
+|    let decision = right_seen < left_seen;
+=== p1945-27 from p1945-24
+@5 6
+|    let load = usize(104);
+@12 13
+|    let decision = right_seen == left_seen;
+=== p1945-28 from p1945-24
+@5 6
+|    let load = usize(104);
+@8 8
+|    let right_wide = usize(right_byte);
+@9 10
+=== p1945-29 from p1945-25
+@5 6
+|    let load = usize(105);
+@12 13
+|    let decision = right_seen < left_seen;
+=== p1945-30 from p1945-25
+@5 6
+|    let load = usize(105);
+@8 8
+|    let left_wide = usize(left_byte);
+@9 10
+=== p1945-31 from p1945-27
+@5 6
+|    let load = usize(105);
+@8 8
+|    let right_wide = usize(right_byte);
+@9 10
+=== p1945-32 from p1945-4
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@9 10
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1945-33 from p1945-32
+@10 11
+|    let load = usize(105);
+@13 15
+|    let right_wide = usize(right_byte);
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-34 from p1945-11
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@8 9
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1945-35 from p1945-32
+@12 13
+|    let right_byte = u8(29);
+@17 18
+|    let chosen = if (left_seen == right_seen) { u8(47) } else { u8(191) };
+=== p1945-36 from generated/p1945/57a9843325ea.nl
+@14 15
+|    let right_wide = usize(right_byte);
+@17 18
+|    let chosen = if (right_seen < left_seen) { u8(47) } else { u8(191) };
+=== p1945-37 from p1945-33
+@13 15
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1945-38 from p1945-35
+@10 11
+|    let load = usize(105);
+@13 13
+|    let right_wide = quantity_from_octet(right_byte);
+@14 15
+=== p1945-39 from p1945-37
+@10 11
+|    let load = usize(104);
+@17 18
+|    let chosen = if (right_seen < left_seen) { u8(47) } else { u8(191) };
+=== p1945-40 from p1945-38
+@13 15
+|    let right_wide = usize(right_byte);
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-41 from p1945-34
+@10 11
+|    let load = usize(105);
+@13 13
+|    let left_wide = usize(left_byte);
+@14 15
+=== p1945-42 from p1945-32
+@13 15
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1945-43 from p1945-35
+@13 15
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1945-44 from p1945-41
+@13 15
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1945-45 from p1945-36
+@10 11
+|    let load = usize(104);
+@13 13
+|    let right_wide = usize(right_byte);
+@14 15
+=== p1945-46 from p1945-39
+@10 11
+|    let load = usize(105);
+@13 13
+|    let left_wide = usize(left_byte);
+@14 15
+=== p1945-47 from p1945-44
+@10 11
+|    let load = usize(104);
+@13 13
+|    let right_wide = usize(right_byte);
+@14 15
+=== p1945-48 from p1945-38
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-49 from p1945-32
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-50 from p1945-39
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-51 from p1945-35
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-52 from p1945-34
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-53 from p1945-37
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-54 from generated/p1945/57a9843325ea.nl
+@17 18
+|    let chosen = if (left_seen < usize(101)) { u8(47) } else { u8(191) };
+=== p1945-55 from p1945-41
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-56 from p1945-46
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-57 from p1945-56
+@17 18
+|    let chosen = if (left_seen < right_seen) { sample_octet(load) } else { u8(191) };
+=== p1945-58 from p1945-56
+@17 18
+|    let chosen = if (left_seen < right_seen) { let branch = u8(47); branch } else { u8(191) };
+=== p1945-59 from p1945-46
+@17 18
+|    let decision = right_seen < left_seen;
+|    let chosen = if (decision) { u8(47) } else { u8(191) };
+@23 24
+|    return unit;
+=== p1945-60 from p1945-42
+@17 18
+|    let decision = left_seen < right_seen;
+|    let chosen = if (decision) { u8(47) } else { u8(191) };
+@23 24
+|    return unit;
+=== p1945-61 from p1945-59
+@12 13
+|    let right_byte = u8(29);
+@17 18
+|    let decision = right_seen == left_seen;
+=== p1945-62 from p1945-59
+@10 11
+|    let load = usize(104);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-63 from p1945-61
+@10 11
+|    let load = usize(104);
+@13 15
+|    let right_wide = usize(right_byte);
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-64 from p1945-63
+@13 15
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1945-65 from p1945-60
+@12 13
+|    let right_byte = u8(29);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-66 from p1945-64
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-67 from p1945-63
+@12 13
+|    let right_byte = u8(101);
+@17 18
+|    let decision = right_seen < left_seen;
+=== p1945-68 from p1945-63
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-69 from p1945-67
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-70 from p1945-65
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = right_seen == left_seen;
+=== p1945-71 from p1945-66
+@12 13
+|    let right_byte = u8(101);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-72 from p1945-60
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = right_seen < left_seen;
+=== p1945-73 from p1945-71
+@10 11
+|    let load = usize(104);
+@17 18
+|    let decision = right_seen < left_seen;
+=== p1945-74 from p1945-61
+@10 11
+|    let load = usize(104);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-75 from p1945-49
+@10 11
+|    let load = usize(105);
+@15 15
+|    let spare = usize(left_byte);
+=== p1945-76 from p1945-75
+@15 16
+@20 20
+|    let extra = usize(left_byte);
+=== p1945-77 from p1945-76
+@11 11
+|    let spare = sample_octet(load);
+@19 20
+=== p1945-78 from p1945-59
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-79 from p1945-74
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-80 from p1945-73
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-81 from p1945-71
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-82 from p1945-61
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-83 from p1945-64
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-84 from p1945-66
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-85 from p1945-62
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-86 from p1945-61
+@10 11
+|    let load = usize(104);
+@18 19
+|    let flag = decision;
+|    let chosen = if (flag) { u8(47) } else { u8(191) };
+=== p1945-87 from p1945-73
+@10 11
+|    let load = usize(105);
+@18 19
+|    let flag = decision;
+|    let chosen = if (flag) { u8(47) } else { u8(191) };
+=== p1945-88 from p1945-87
+@10 11
+|    let load = usize(104);
+@13 13
+|    let left_wide = usize(left_byte);
+@14 15
+=== p1945-89 from p1945-88
+@13 15
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1945-90 from p1945-89
+@10 11
+|    let load = usize(105);
+@13 13
+|    let right_wide = usize(right_byte);
+@14 15
+=== p1945-91 from p1945-68
+@10 11
+|    let load = usize(104);
+@18 19
+|    let flag = decision;
+|    let chosen = if (flag) { u8(47) } else { u8(191) };
+=== p1945-92 from p1945-90
+@10 11
+|    let load = usize(104);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-93 from p1945-87
+@12 13
+|    let right_byte = u8(29);
+@17 18
+|    let decision = right_seen == left_seen;
+=== p1945-94 from p1945-89
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-95 from p1945-89
+@12 13
+|    let right_byte = u8(29);
+@17 18
+|    let decision = right_seen == left_seen;
+=== p1945-96 from p1945-88
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-97 from p1945-91
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = right_seen == left_seen;
+=== p1945-98 from p1945-86
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-99 from p1945-95
+@10 11
+|    let load = usize(105);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-100 from p1945-87
+@10 11
+|    let load = usize(104);
+@17 18
+|    let decision = left_seen < right_seen;
+=== p1945-101 from p1945-93
+@10 11
+|    let load = usize(104);
+@17 18
+|    let decision = left_seen == right_seen;
+=== p1945-102 from p1945-75
+@15 16
+|    let spare = quantity_from_octet(right_byte);
+=== p1945-103 from p1945-88
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-104 from p1945-96
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-105 from p1945-100
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-106 from p1945-93
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-107 from p1945-98
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-108 from p1945-101
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-109 from p1945-87
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-110 from p1945-86
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1945-111 from p1945-76
+@0 0
+|fn lodge_byte(input: u8) -> unit {
+|    let kept = input;
+|    kept;
+|    return unit;
+|}
+|
+@19 20
+|    lodge_byte(chosen);
+=== p1945-112 from p1945-111
+@0 1
+|fn report_byte(input: u8) -> u8 {
+@2 4
+|    kept
+@25 26
+|    let result = report_byte(chosen);
+|    let kept = result;
+=== p1951-1 from generated/p1951/a2b504408c10.nl
+@2 12
+@18 20
+|    let left_wide = usize(left_byte);
+|    let right_wide = usize(right_byte);
+@26 27
+=== p1951-2 from generated/p1951/a2b504408c10.nl
+@9 14
+@15 16
+|    let load = usize(90);
+@19 20
+|    let right_wide = usize(right_byte);
+@26 27
+=== p1951-3 from generated/p1951/a2b504408c10.nl
+@9 14
+@18 19
+|    let left_wide = usize(left_byte);
+@26 27
+=== p1951-4 from generated/p1951/9a50fbdc821f.nl
+@2 7
+@15 16
+|    let load = usize(90);
+@17 20
+|    let right_byte = u8(118);
+|    let left_wide = usize(left_byte);
+|    let right_wide = usize(right_byte);
+@24 27
+|    let chosen = if (left_value < right_value) { u8(61) } else { u8(197) };
+|    let returned = report_byte(chosen);
+@29 30
+|    unit
+=== p1951-5 from p1951-4
+@10 11
+|    let load = usize(89);
+=== p1951-6 from generated/p1951/a2b504408c10.nl
+@9 14
+@15 16
+|    let load = usize(90);
+@26 27
+=== p1951-7 from p1951-5
+@13 13
+|    let right_wide = usize(right_byte);
+@14 15
+@19 21
+|    let chosen = if (right_value < left_value) { u8(61) } else { u8(197) };
+|    let argument = chosen;
+|    let returned = report_byte(argument);
+|    let original_copy = chosen;
+@22 23
+=== p1951-8 from p1951-7
+@10 11
+|    let load = usize(90);
+=== p1951-9 from p1951-5
+@4 5
+|fn lodge_byte(input: u8) -> unit {
+@6 7
+|    kept;
+|    return unit;
+@20 22
+|    lodge_byte(chosen);
+@23 23
+|    let left_after = left_wide;
+|    let right_after = right_wide;
+=== p1951-10 from p1951-9
+@11 12
+|    let load = usize(90);
+=== p1951-11 from generated/p1951/9a50fbdc821f.nl
+@2 7
+@18 20
+|    let left_wide = usize(left_byte);
+|    let right_wide = usize(right_byte);
+@26 27
+|    let returned = report_byte(chosen);
+=== p1951-12 from p1951-11
+@10 11
+|    let load = usize(90);
+=== p1951-13 from p1951-7
+@4 5
+|fn lodge_byte(input: u8) -> unit {
+@6 7
+|    kept;
+|    return unit;
+@21 22
+|    lodge_byte(argument);
+@23 24
+|    let left_after = left_wide;
+|    let right_after = right_wide;
+=== p1951-14 from p1951-13
+@11 12
+|    let load = usize(90);
+=== p1951-15 from p1951-7
+@12 13
+|    let right_byte = u8(37);
+@19 20
+|    let decision = right_value == left_value;
+|    let chosen = if (decision) { u8(61) } else { u8(197) };
+@24 25
+|    return unit;
+=== p1951-16 from p1951-15
+@10 11
+|    let load = usize(90);
+=== p1951-17 from generated/p1951/e6302e58f5f1.nl
+@2 7
+@19 21
+|    let left_wide = usize(left_byte);
+|    let right_wide = usize(right_byte);
+@26 27
+|    let chosen = if (decision) { u8(61) } else { u8(197) };
+=== p1951-18 from p1951-17
+@11 12
+|    let load = usize(90);
+=== p1951-19 from p1951-7
+@13 14
+|    let right_wide = usize(118);
+@19 20
+|    let decision = left_value < right_value;
+|    let flag = decision;
+|    let chosen = if (flag) { u8(61) } else { u8(197) };
+@24 25
+|    return unit;
+=== p1951-20 from p1951-19
+@13 14
+|    let right_wide = usize(right_byte);
+=== p1951-21 from p1951-20
+@10 11
+|    let load = usize(90);
+=== p1951-22 from p1951-20
+@13 13
+|    let left_wide = usize(left_byte);
+@14 15
+@19 20
+|    let decision = right_value < left_value;
+@24 24
+|    let returned_copy = returned;
+@25 26
+=== p1951-23 from p1951-22
+@10 11
+|    let load = usize(90);
+=== p1951-24 from p1951-17
+@14 14
+|    let right_wide = usize(right_byte);
+@15 16
+@20 21
+|    let decision = right_value == left_value;
+@22 23
+|    let argument = chosen;
+|    lodge_byte(argument);
+=== p1951-25 from p1951-24
+@11 12
+|    let load = usize(90);
+=== p1951-26 from p1951-4
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@14 15
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1951-27 from p1951-26
+@15 16
+|    let load = usize(89);
+=== p1951-28 from p1951-27
+@18 20
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1951-29 from p1951-28
+@15 16
+|    let load = usize(90);
+=== p1951-30 from p1951-19
+@4 5
+|fn lodge_byte(input: u8) -> unit {
+@6 7
+|    kept;
+|    return unit;
+@23 24
+|    lodge_byte(argument);
+@25 26
+|    let left_after = left_wide;
+|    let right_after = right_wide;
+=== p1951-31 from p1951-26
+@18 19
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-32 from p1951-31
+@15 16
+|    let load = usize(89);
+=== p1951-33 from p1951-30
+@14 15
+@16 16
+|    let right_wide = usize(right_byte);
+@20 21
+|    let decision = right_value < left_value;
+=== p1951-34 from p1951-33
+@11 12
+|    let load = usize(90);
+=== p1951-35 from p1951-30
+@14 15
+|    let right_wide = usize(right_byte);
+=== p1951-36 from p1951-35
+@11 12
+|    let load = usize(90);
+=== p1951-37 from p1951-7
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@13 14
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1951-38 from p1951-37
+@18 20
+|    let right_wide = usize(right_byte);
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-39 from p1951-38
+@15 16
+|    let load = usize(90);
+=== p1951-40 from p1951-37
+@15 16
+|    let load = usize(90);
+=== p1951-41 from p1951-10
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@15 16
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1951-42 from p1951-41
+@16 17
+|    let load = usize(89);
+@19 21
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1951-43 from p1951-42
+@16 17
+|    let load = usize(90);
+=== p1951-44 from p1951-41
+@16 17
+|    let load = usize(89);
+=== p1951-45 from generated/p1951/9a50fbdc821f.nl
+@19 20
+|    let right_wide = usize(right_byte);
+@26 27
+|    let returned = report_byte(chosen);
+=== p1951-46 from generated/p1951/9a50fbdc821f.nl
+@18 19
+|    let left_wide = usize(left_byte);
+@26 27
+|    let returned = report_byte(chosen);
+=== p1951-47 from p1951-46
+@15 16
+|    let load = usize(90);
+=== p1951-48 from p1951-45
+@15 16
+|    let load = usize(90);
+=== p1951-49 from p1951-37
+@19 20
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-50 from p1951-49
+@15 16
+|    let load = usize(90);
+=== p1951-51 from p1951-41
+@19 20
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-52 from p1951-51
+@16 17
+|    let load = usize(89);
+=== p1951-53 from generated/p1951/a2b504408c10.nl
+@26 27
+|    let returned = report_byte(chosen);
+|    let returned_copy = chosen;
+=== p1951-54 from p1951-53
+@27 28
+|    let returned_copy = returned;
+=== p1951-55 from p1951-54
+@15 16
+|    let load = usize(90);
+=== p1951-56 from p1951-54
+@26 26
+|    let original_copy = chosen;
+@28 29
+=== p1951-57 from p1951-54
+@28 29
+|    let original_copy = returned;
+=== p1951-58 from p1951-54
+@11 12
+|    return kept;
+=== p1951-59 from p1951-13
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@15 16
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-60 from p1951-59
+@16 17
+|    let load = usize(90);
+@19 21
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1951-61 from p1951-59
+@16 17
+|    let load = usize(90);
+=== p1951-62 from p1951-60
+@16 17
+|    let load = usize(89);
+=== p1951-63 from p1951-16
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@14 15
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-64 from p1951-63
+@15 16
+|    let load = usize(89);
+=== p1951-65 from p1951-63
+@18 20
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1951-66 from p1951-65
+@15 16
+|    let load = usize(89);
+=== p1951-67 from p1951-54
+@25 26
+|    let chosen = if (decision) { report_byte(left_byte) } else { u8(197) };
+=== p1951-68 from generated/p1951/e6302e58f5f1.nl
+@19 20
+|    let left_wide = usize(left_byte);
+@26 27
+|    let chosen = if (decision) { u8(61) } else { u8(197) };
+=== p1951-69 from p1951-68
+@19 21
+|    let left_wide = quantity_from_octet(left_byte);
+|    let right_wide = usize(right_byte);
+=== p1951-70 from p1951-68
+@16 17
+|    let load = usize(90);
+=== p1951-71 from p1951-69
+@16 17
+|    let load = usize(90);
+=== p1951-72 from p1951-62
+@20 21
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-73 from p1951-54
+@11 12
+|    let answer = u8(73);
+|    answer
+=== p1951-74 from p1951-72
+@16 17
+|    let load = usize(90);
+=== p1951-75 from p1951-65
+@19 20
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-76 from p1951-75
+@15 16
+|    let load = usize(89);
+=== p1951-77 from p1951-21
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@13 15
+|    let right_wide = usize(118);
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-78 from p1951-54
+@29 29
+|    let unrelated = left_byte;
+=== p1951-79 from p1951-54
+@25 25
+|    let unrelated = u8(61);
+@26 27
+|    let returned = report_byte(unrelated);
+=== p1951-80 from p1951-68
+@19 20
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-81 from p1951-80
+@27 27
+|    let original_copy = chosen;
+@28 29
+=== p1951-82 from p1951-80
+@16 17
+|    let load = usize(90);
+=== p1951-83 from p1951-22
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@13 14
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-84 from p1951-83
+@18 20
+|    let left_wide = usize(left_byte);
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1951-85 from p1951-77
+@15 16
+|    let load = usize(89);
+@18 19
+|    let right_wide = usize(right_byte);
+=== p1951-86 from p1951-84
+@15 16
+|    let load = usize(90);
+=== p1951-87 from p1951-83
+@15 16
+|    let load = usize(90);
+=== p1951-88 from p1951-85
+@18 20
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1951-89 from p1951-88
+@15 16
+|    let load = usize(90);
+=== p1951-90 from p1951-85
+@15 16
+|    let load = usize(90);
+=== p1951-91 from p1951-54
+@27 27
+|    let another = report_byte(chosen);
+=== p1951-92 from p1951-24
+@2 2
+|}
+|
+|fn quantity_from_octet(input: u8) -> usize {
+|    let amount = usize(input);
+|    amount
+@15 16
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-93 from p1951-92
+@16 17
+|    let load = usize(90);
+=== p1951-94 from p1951-89
+@19 20
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-95 from p1951-92
+@19 21
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1951-96 from p1951-86
+@18 19
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-97 from p1951-96
+@15 16
+|    let load = usize(89);
+=== p1951-98 from p1951-95
+@16 17
+|    let load = usize(90);
+=== p1951-99 from p1951-94
+@15 16
+|    let load = usize(89);
+=== p1951-100 from p1951-80
+@28 28
+|    lodge_byte(chosen);
+=== p1951-101 from p1951-95
+@20 21
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-102 from p1951-77
+@9 10
+|fn lodge_byte(input: u8) -> unit {
+@11 12
+|    kept;
+|    return unit;
+@28 29
+|    lodge_byte(argument);
+@30 31
+|    let left_after = left_wide;
+|    let right_after = right_wide;
+=== p1951-103 from p1951-101
+@16 17
+|    let load = usize(90);
+=== p1951-104 from p1951-80
+@26 26
+|    let unrelated = u8(61);
+@27 28
+|    lodge_byte(unrelated);
+=== p1951-105 from p1951-80
+@26 26
+|    let unused = usize(left_byte);
+=== p1951-106 from p1951-102
+@19 21
+|    let right_wide = quantity_from_octet(right_byte);
+|    let left_wide = usize(left_byte);
+=== p1951-107 from p1951-106
+@16 17
+|    let load = usize(89);
+=== p1951-108 from p1951-102
+@19 20
+@21 21
+|    let right_wide = usize(right_byte);
+@25 26
+|    let decision = right_value < left_value;
+=== p1951-109 from p1951-108
+@19 21
+|    let left_wide = usize(left_byte);
+|    let right_wide = quantity_from_octet(right_byte);
+=== p1951-110 from p1951-109
+@16 17
+|    let load = usize(89);
+=== p1951-111 from p1951-102
+@19 20
+|    let right_wide = usize(right_byte);
+=== p1951-112 from p1951-111
+@16 17
+|    let load = usize(89);
+=== p1951-113 from p1951-108
+@16 17
+|    let load = usize(89);
+=== p1951-114 from p1951-109
+@19 20
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-115 from p1951-107
+@20 21
+|    let left_wide = quantity_from_octet(left_byte);
+=== p1951-116 from p1951-115
+@16 17
+|    let load = usize(90);
+=== p1951-117 from p1951-114
+@16 17
+|    let load = usize(89);
+=== p1951-118 from p1951-54
+@0 0
+|fn lodge_byte(input: u8) -> unit {
+|    let kept = input;
+|    kept;
+|    return unit;
+|}
+|
+@26 26
+|    lodge_byte(chosen);
+=== p1957-1 from nothing
+@0 0
+|/* preserved C artifact */
+=== p1957-2 from generated/p1957/452814799440.nl
+@5 6
+|    if (total < usize(256)) { u8(248) } else { u8(93) }
+@9 10
+|    let selected = usize(31);
+=== p1957-3 from generated/p1957/452814799440.nl
+@5 6
+|    if (total < usize(256)) { u8(total) } else { u8(93) }
+=== p1957-4 from p1957-3
+@9 10
+|    let selected = usize(33);
+=== p1957-5 from p1957-4
+@9 10
+|    let selected = usize(31);
+=== p1957-6 from p1957-5
+@10 11
+|    let budget = budget_items(usize(31));
+=== p1957-7 from p1957-2
+@5 6
+|    if (total < usize(256)) { u8(total) } else { u8(total) }
+=== p1957-8 from p1957-5
+@11 12
+|    let field = payload_byte(usize(248));
+=== p1957-9 from p1957-2
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); narrowed } else { u8(93) }
+=== p1957-10 from p1957-9
+@9 10
+|    let selected = usize(33);
+=== p1957-11 from p1957-9
+@9 10
+|    let selected = usize(32);
+=== p1957-12 from generated/p1957/452814799440.nl
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); let saved = narrowed; saved } else { u8(93) }
+=== p1957-13 from p1957-12
+@9 10
+|    let selected = usize(31);
+=== p1957-14 from p1957-12
+@9 10
+|    let selected = usize(33);
+=== p1957-15 from p1957-5
+@0 0
+|fn observe(field: u8) -> unit { field; return unit; }
+|
+@12 12
+|    observe(field);
+=== p1957-16 from p1957-15
+@0 1
+|fn observe(field: u8) -> unit { u8(248); return unit; }
+=== p1957-17 from nothing
+@0 0
+|/* prior complete C17 output */
+=== p1957-18 from p1712/source/scalar-1024.nl
+@0 1
+|fn stripe_bytes(count: usize) -> usize {
+@8 10
+|fn field_byte(total: usize) -> u8 {
+|    if (total < usize(257)) { u8(total) } else { u8(173) }
+@14 18
+|    let count = if (key < usize(2)) { usize(3) } else { usize(4) };
+|    let bytes = stripe_bytes(count);
+|    let field = field_byte(bytes);
+|    let observed = field;
+=== p1957-19 from p1957-18
+@9 10
+|    if (total < usize(256)) { u8(total) } else { u8(173) }
+=== p1957-20 from p1957-19
+@13 14
+|    let key = usize(1);
+=== p1957-21 from p1957-19
+@9 10
+|    if (total < usize(256)) { u8(total) } else { u8(total) }
+=== p1957-22 from p1957-21
+@9 10
+|    if (total < usize(256)) { let narrowed = u8(total); narrowed } else { u8(173) }
+=== p1957-23 from p1957-22
+@13 14
+|    let key = usize(1);
+=== p1957-24 from p1957-21
+@9 10
+|    if (total < usize(256)) { let narrowed = u8(total); let saved = narrowed; saved } else { u8(173) }
+=== p1957-25 from p1957-24
+@13 14
+|    let key = usize(1);
+=== p1961-1 from nothing
+@0 0
+|/* prior complete artifact */
+=== p1961-2 from generated/p1961/fd02f8acf7ca.nl
+@17 19
+|    read_bucket(payload);
+=== p1961-3 from generated/p1961/bb025d2fbb8c.nl
+@5 6
+|    if (total < usize(256)) { u8(total) } else { u8(173) }
+=== p1961-4 from p1961-3
+@15 16
+|    let records = usize(3);
+=== p1961-5 from p1961-4
+@18 18
+|    let payload_copy = payload;
+@19 20
+=== p1961-6 from p1961-3
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); narrowed } else { u8(173) }
+=== p1961-7 from p1961-6
+@15 16
+|    let records = usize(3);
+=== p1961-8 from p1961-4
+@19 19
+|    read_bucket(payload);
+=== p1961-9 from generated/p1961/fd02f8acf7ca.nl
+@5 6
+|    if (total < usize(256)) { u8(192) } else { u8(173) }
+@17 18
+|    let reported = read_bucket(payload);
+=== p1961-10 from p1961-2
+@17 18
+|    let reported = read_bucket(payload);
+|    let reported_copy = payload;
+=== p1961-11 from p1961-9
+@5 6
+|    if (total < usize(257)) { u8(total) } else { u8(173) }
+@14 15
+|    let records = usize(4);
+=== p1961-12 from p1961-4
+@18 19
+|    let supplied = payload;
+|    read_bucket(supplied);
+=== p1961-13 from p1961-11
+@5 6
+|    if (total < usize(256)) { u8(total) } else { u8(173) }
+=== p1961-14 from p1961-10
+@19 20
+|    let payload_copy = reported;
+=== p1961-15 from p1961-13
+@14 15
+|    let records = usize(3);
+=== p1961-16 from generated/p1961/fd02f8acf7ca.nl
+@17 18
+|    let reported = read_bucket(u8(192));
+=== p1961-17 from p1961-12
+@15 16
+|    let records = usize(4);
+=== p1961-18 from p1961-15
+@9 10
+|    let saved = u8(192);
+=== p1961-19 from p1961-15
+@15 16
+|    let total = stripe_bytes(usize(3));
+=== p1961-20 from p1961-15
+@19 20
+|    let payload_copy = reported;
+=== p1961-21 from p1961-15
+@16 17
+|    let payload = field_byte(usize(192));
+=== p1961-22 from p1961-3
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); let saved = narrowed; saved } else { u8(173) }
+=== p1961-23 from p1961-22
+@15 16
+|    let records = usize(3);
+=== p1961-24 from p1961-2
+@14 15
+|    let route = usize(1);
+|    let records = if (route < usize(2)) { usize(3) } else { usize(4) };
+=== p1961-25 from p1961-6
+@18 19
+|    let supplied = payload;
+|    read_bucket(supplied);
+=== p1961-26 from p1961-25
+@15 16
+|    let records = usize(3);
+=== p1961-27 from p1961-13
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); narrowed } else { u8(173) }
+=== p1961-28 from p1961-27
+@14 15
+|    let records = usize(3);
+=== p1961-29 from p1961-22
+@18 19
+|    let supplied = payload;
+|    read_bucket(supplied);
+@20 21
+=== p1961-30 from p1961-13
+@17 18
+|    let supplied = payload;
+|    let reported = read_bucket(supplied);
+=== p1961-31 from p1961-30
+@14 15
+|    let records = usize(3);
+@17 18
+|    let supplied = u8(192);
+=== p1961-32 from p1961-31
+@17 18
+|    let supplied = payload;
+=== p1961-33 from p1961-19
+@15 16
+|    let count_copy = records;
+|    let total = stripe_bytes(count_copy);
+=== p1961-34 from p1961-5
+@15 16
+|    let route = usize(1);
+|    let records = if (route < usize(2)) { usize(3) } else { usize(4) };
+=== p1961-35 from p1961-34
+@19 19
+|    read_bucket(payload);
+@20 21
+=== p1961-36 from p1961-35
+@15 16
+|    let route = usize(2);
+=== p1961-37 from p1961-36
+@5 6
+|    if (total < usize(256)) { u8(total) } else { u8(total) }
+=== p1961-38 from p1961-29
+@15 16
+|    let records = usize(3);
+@21 21
+|    return unit;
+=== p1961-39 from p1961-28
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); let saved = narrowed; saved } else { u8(173) }
+=== p1961-40 from p1961-29
+@21 21
+|    return unit;
+=== p1961-41 from p1961-39
+@14 15
+|    let records = usize(4);
+=== p1961-42 from p1961-27
+@0 1
+|fn volume(count: usize) -> usize {
+@4 5
+|fn save_byte(total: usize) -> u8 {
+@8 9
+|fn observe_field(sample: u8) -> u8 {
+@14 18
+|    let packets = usize(3);
+|    let total = volume(packets);
+|    let selected = save_byte(total);
+|    let forwarded = selected;
+|    let reported = observe_field(forwarded);
+@19 20
+|    let selected_copy = selected;
+=== p1961-43 from p1961-28
+@17 18
+|    let supplied = payload;
+|    let reported = read_bucket(supplied);
+=== p1961-44 from p1961-43
+@14 15
+|    let records = usize(4);
+=== p1961-45 from p1961-39
+@17 18
+|    let supplied = payload;
+|    let reported = read_bucket(supplied);
+@20 21
+|    unit
+=== p1961-46 from p1961-36
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); narrowed } else { u8(173) }
+=== p1961-47 from p1961-46
+@15 16
+|    let route = usize(1);
+=== p1961-48 from p1961-35
+@20 20
+|    read_bucket(payload);
+=== p1961-49 from p1961-4
+@8 8
+|fn recheck(sample: u8) -> unit {
+|    let saved = sample;
+|    saved;
+|    return unit;
+|}
+|
+@10 11
+|    recheck(saved);
+=== p1961-50 from p1961-9
+@14 15
+|    let route = usize(1);
+|    let records = if (route < usize(2)) { usize(3) } else { usize(4) };
+=== p1961-51 from p1961-24
+@18 19
+|    let reported = read_bucket(total);
+|    let reported_copy = reported;
+=== p1961-52 from p1961-51
+@18 20
+|    let reported = read_bucket(payload);
+|    let reported_copy = payload;
+=== p1961-53 from p1961-52
+@14 15
+|    let route = usize(2);
+@19 20
+|    let reported_copy = reported;
+=== p1961-54 from p1961-35
+@19 20
+|    let supplied = payload;
+|    read_bucket(supplied);
+=== p1961-55 from p1961-53
+@14 15
+|    let route = usize(1);
+=== p1961-56 from p1961-53
+@5 6
+|    if (total < usize(257)) { u8(total) } else { u8(173) }
+=== p1961-57 from p1961-54
+@15 16
+|    let route = usize(2);
+=== p1961-58 from p1961-52
+@20 21
+|    let payload_copy = reported;
+=== p1961-59 from p1961-51
+@18 19
+|    let reported = read_bucket(u8(192));
+=== p1961-60 from p1961-55
+@20 21
+|    let payload_copy = reported;
+=== p1961-61 from p1961-45
+@21 22
+|    return unit;
+=== p1961-62 from p1961-61
+@14 15
+|    let records = usize(4);
+=== p1961-63 from p1961-22
+@15 16
+|    let route = usize(1);
+|    let records = if (route < usize(2)) { usize(3) } else { usize(4) };
+=== p1961-64 from p1961-63
+@15 16
+|    let route = usize(2);
+=== p1961-65 from p1961-47
+@19 20
+|    let supplied = payload;
+|    read_bucket(supplied);
+=== p1961-66 from p1961-55
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); narrowed } else { u8(173) }
+=== p1961-67 from p1961-65
+@15 16
+|    let route = usize(2);
+=== p1961-68 from p1961-66
+@14 15
+|    let route = usize(2);
+=== p1961-69 from p1961-64
+@19 20
+|    let supplied = payload;
+|    read_bucket(supplied);
+@21 22
+=== p1961-70 from p1961-51
+@18 19
+|    let supplied = payload;
+|    let reported = read_bucket(supplied);
+=== p1961-71 from p1961-70
+@18 19
+|    let supplied = u8(192);
+=== p1961-72 from p1961-70
+@14 15
+|    let route = usize(2);
+=== p1961-73 from p1961-69
+@15 16
+|    let route = usize(1);
+@22 22
+|    return unit;
+=== p1961-74 from p1961-69
+@22 22
+|    return unit;
+=== p1961-75 from p1961-55
+@5 6
+|    if (total < usize(256)) { let narrowed = u8(total); let saved = narrowed; saved } else { u8(173) }
+=== p1961-76 from p1961-75
+@14 15
+|    let route = usize(2);
+=== p1961-77 from p1961-68
+@18 19
+|    let supplied = payload;
+|    let reported = read_bucket(supplied);
+=== p1961-78 from p1961-77
+@14 15
+|    let route = usize(1);
+=== p1961-79 from p1961-75
+@18 19
+|    let supplied = payload;
+|    let reported = read_bucket(supplied);
+@21 22
+|    unit
+=== p1961-80 from p1961-49
+@21 22
+|    let route = usize(1);
+|    let records = if (route < usize(2)) { usize(3) } else { usize(4) };
+=== p1961-81 from p1961-79
+@14 15
+|    let route = usize(2);
+@22 23
+|    return unit;
+=== p1961-82 from p1961-79
+@22 23
+|    return unit;
+=== p1965-1 from nothing
+@0 0
+|/* prior complete C17 file */
+=== p1965-2 from generated/p1965/2d4ad062362e.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@11 12
+|    let key = usize(1);
+@15 20
+|    let observed = incoming;
+=== p1965-3 from generated/p1965/2d4ad062362e.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@11 13
+|    let count = usize(3);
+=== p1965-4 from p1965-3
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); narrowed } else { u8(173) }
+@11 12
+|    let count = usize(4);
+=== p1965-5 from generated/p1965/2d4ad062362e.nl
+@7 8
+|    if (bytes < usize(256)) { u8(41) } else { u8(97) }
+@11 12
+|    let key = usize(1);
+=== p1965-6 from generated/p1983/0a433afb952c.nl
+@7 13
+|    if (bytes < usize(256)) { u8(41) } else { u8(97) }
+@16 16
+|    let original = QueueDescriptor{mode: u8(11), flags: u8(213)};
+@20 21
+@25 27
+=== p1965-7 from p1965-5
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@16 17
+|    let old = loan_write(original@mode) { |writer| replace(writer, u8(192)) };
+=== p1965-8 from p1965-5
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@18 19
+|    let sibling = original@mode;
+=== p1965-9 from p1965-8
+@11 11
+|    let original = QueueDescriptor{mode: u8(11), flags: u8(213)};
+@15 16
+@18 19
+|    let sibling = original@flags;
+=== p1965-10 from p1965-8
+@18 19
+|    let sibling = original@flags;
+=== p1965-11 from p1965-10
+@0 1
+|struct QueueDescriptor { flags: u8, mode: u8 }
+=== p1965-12 from p1965-11
+@11 12
+|    let key = usize(2);
+=== p1965-13 from p1965-10
+@11 12
+|    let key = usize(2);
+=== p1965-14 from p1965-10
+@17 18
+|    let updated = original@flags;
+=== p1965-15 from generated/p1965/2d4ad062362e.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(bytes) }
+=== p1965-16 from p1965-10
+@19 20
+|    let old_again = u8(11);
+=== p1965-17 from p1965-10
+@19 20
+|    let old_again = updated;
+=== p1965-18 from p1965-10
+@7 8
+|    if (bytes < usize(256)) { let other = usize(192); u8(other) } else { u8(173) }
+=== p1965-19 from p1965-18
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); narrowed } else { u8(173) }
+=== p1965-20 from p1965-12
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); narrowed } else { u8(173) }
+=== p1965-21 from p1965-20
+@11 12
+|    let key = usize(1);
+=== p1965-22 from p1965-19
+@11 12
+|    let key = usize(2);
+=== p1965-23 from p1965-21
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); let saved = narrowed; saved } else { u8(173) }
+=== p1965-24 from p1965-23
+@11 12
+|    let key = usize(2);
+=== p1965-25 from p1965-24
+@0 1
+|struct QueueDescriptor { mode: u8, flags: u8 }
+=== p1965-26 from p1965-25
+@11 12
+|    let key = usize(1);
+=== p1965-27 from p1965-10
+@23 23
+|fn unrelated(value: usize) -> u8 { queue_mode(value) }
+|
+=== p1965-28 from p1965-10
+@17 17
+|    let another = loan_write(original@mode) { |writer| replace(writer, incoming) };
+=== p1965-29 from p1965-10
+@10 10
+|fn exchange_mode(destination: ref<write,u8>, requested: u8) -> u8 {
+|    let displaced = replace(destination, requested);
+|    displaced
+|}
+|
+@16 17
+|    let old = loan_write(original@mode) { |writer| exchange_mode(writer, incoming) };
+=== p1970-1 from generated/p1970/fa455bc6a667.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@11 12
+|    let records = usize(3);
+@15 19
+|    let selected_copy = requested;
+=== p1970-2 from generated/p1970/fa455bc6a667.nl
+@0 1
+|struct ReceiveConfig { flags: u8, mode: u8 }
+@7 8
+|    if (bytes < usize(256)) { u8(41) } else { u8(97) }
+@11 11
+|    let queue = ReceiveConfig{mode: u8(23), flags: u8(201)};
+@14 15
+=== p1970-3 from generated/p1970/fa455bc6a667.nl
+@7 8
+|    if (bytes < usize(256)) { u8(41) } else { u8(97) }
+@11 12
+|    let records = usize(3);
+=== p1970-4 from p1970-3
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@18 19
+|    let saved_old = u8(23);
+=== p1970-5 from p1970-4
+@18 19
+|    let saved_old = current;
+=== p1970-6 from p1970-4
+@15 16
+|    let displaced = loan_write(queue@mode) { |writer| replace(writer, u8(192)) };
+@18 19
+|    let saved_old = displaced;
+=== p1970-7 from p1970-4
+@17 19
+|    let other = queue@mode;
+|    let saved_old = displaced;
+=== p1970-8 from generated/p1970/fa455bc6a667.nl
+@0 1
+|struct ReceiveConfig { flags: u8, mode: u8 }
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+=== p1970-9 from p1970-2
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+=== p1970-10 from p1970-7
+@17 18
+|    let other = queue@flags;
+=== p1970-11 from p1970-10
+@11 11
+|    let queue = ReceiveConfig{mode: u8(23), flags: u8(201)};
+@14 15
+=== p1970-12 from p1970-8
+@11 12
+|    let records = usize(3);
+=== p1970-13 from p1970-10
+@11 12
+|    let records = usize(4);
+=== p1970-14 from p1970-11
+@12 13
+|    let records = usize(4);
+=== p1970-15 from p1970-9
+@12 13
+|    let records = usize(3);
+=== p1970-16 from p1970-6
+@15 16
+|    let displaced = loan_write(queue@flags) { |writer| replace(writer, requested) };
+=== p1970-17 from p1970-10
+@16 17
+|    let current = queue@flags;
+=== p1970-18 from p1970-13
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(bytes) }
+=== p1970-19 from p1970-10
+@7 8
+|    if (bytes < usize(256)) { let other = usize(192); u8(other) } else { u8(173) }
+=== p1970-20 from p1970-15
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); narrowed } else { u8(173) }
+=== p1970-21 from p1970-14
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); narrowed } else { u8(173) }
+=== p1970-22 from p1970-20
+@11 12
+@15 15
+|    let queue = ReceiveConfig{mode: u8(23), flags: u8(201)};
+=== p1970-23 from p1970-22
+@11 12
+|    let records = usize(4);
+=== p1970-24 from p1970-21
+@0 1
+|struct ReceiveConfig { flags: u8, mode: u8 }
+=== p1970-25 from p1970-21
+@12 13
+|    let records = usize(3);
+=== p1970-26 from p1970-22
+@0 1
+|struct ReceiveConfig { mode: u8, flags: u8 }
+=== p1970-27 from p1970-23
+@0 1
+|struct ReceiveConfig { mode: u8, flags: u8 }
+=== p1970-28 from p1970-24
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); let saved = narrowed; saved } else { u8(173) }
+@15 16
+|    let displaced = loan_write(queue@mode) { |writer| replace(writer, u8(173)) };
+=== p1970-29 from p1970-15
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); let saved = narrowed; saved } else { u8(173) }
+=== p1970-30 from p1970-8
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); let saved = narrowed; saved } else { u8(173) }
+=== p1970-31 from p1970-30
+@11 11
+|    let queue = ReceiveConfig{mode: u8(23), flags: u8(201)};
+@14 15
+=== p1970-32 from p1970-31
+@0 1
+|struct ReceiveConfig { mode: u8, flags: u8 }
+=== p1970-33 from p1970-32
+@11 13
+|    let records = usize(3);
+@15 15
+|    let queue = ReceiveConfig{mode: u8(23), flags: u8(201)};
+=== p1970-34 from p1970-32
+@12 13
+|    let records = usize(3);
+=== p1970-35 from p1970-30
+@0 1
+|struct ReceiveConfig { mode: u8, flags: u8 }
+=== p1970-36 from p1970-30
+@11 12
+|    let records = usize(3);
+=== p1970-37 from p1970-31
+@13 14
+|    let bytes = payload_bytes(usize(4));
+=== p1970-38 from p1970-31
+@15 16
+|    let displaced = loan_write(queue@flags) { |writer| replace(writer, requested) };
+=== p1970-39 from p1970-11
+@12 13
+|    let key = usize(1);
+|    let records = if (key < usize(2)) { usize(3) } else { usize(4) };
+=== p1970-40 from p1970-10
+@16 16
+|    let another = loan_write(queue@mode) { |writer| replace(writer, requested) };
+=== p1970-41 from p1970-16
+@10 10
+|fn write_mode(place: ref<write,u8>, value: u8) -> u8 {
+|    let displaced = replace(place, value);
+|    displaced
+|}
+|
+@15 16
+|    let displaced = loan_write(queue@mode) { |writer| write_mode(writer, requested) };
+=== p1975-1 from generated/p1975/8e709f4aef02.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@11 13
+|    replace(slot, next)
+=== p1975-2 from p1975-1
+@0 1
+|struct QueueProfile { flags: u8, mode: u8 }
+@15 16
+|    let key = usize(4);
+=== p1975-3 from p1975-1
+@11 12
+|    let displaced = replace(slot, next);
+|    u8(29)
+@15 16
+|    let key = usize(4);
+=== p1975-4 from p1975-3
+@12 13
+|    displaced
+@24 25
+|    let earlier = u8(29);
+=== p1975-5 from p1975-3
+@12 13
+|    displaced
+@21 22
+|    let previous = loan_write(queue@mode) { |writer| set_queue_mode(writer, u8(192)) };
+=== p1975-6 from p1975-3
+@12 13
+|    displaced
+=== p1975-7 from p1975-6
+@16 17
+|    let key = usize(5);
+=== p1975-8 from p1975-6
+@16 16
+|    let queue = QueueProfile{mode: u8(29), flags: u8(227)};
+@20 21
+=== p1975-9 from p1975-6
+@0 1
+|struct QueueProfile { flags: u8, mode: u8 }
+=== p1975-10 from p1975-9
+@16 17
+|    let key = usize(5);
+=== p1975-11 from p1975-6
+@22 23
+|    let now = queue@flags;
+=== p1975-12 from p1975-5
+@21 22
+|    let previous = loan_write(queue@flags) { |writer| set_queue_mode(writer, selected) };
+=== p1975-13 from p1975-6
+@11 12
+|    let displaced = replace(slot, u8(192));
+=== p1975-14 from p1975-6
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); bounded } else { u8(173) }
+=== p1975-15 from p1975-14
+@0 1
+|struct QueueProfile { flags: u8, mode: u8 }
+=== p1975-16 from p1975-15
+@16 17
+|    let key = usize(5);
+=== p1975-17 from p1975-14
+@16 17
+|    let key = usize(5);
+=== p1975-18 from p1975-12
+@20 22
+|    let queue = QueueProfile{mode: u8(29), flags: u8(192)};
+|    let unrelated = queue@flags;
+|    let previous = loan_write(queue@mode) { |writer| set_queue_mode(writer, unrelated) };
+=== p1975-19 from p1975-6
+@12 12
+|    let second = replace(slot, next);
+=== p1975-20 from p1975-10
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); let selected_copy = narrowed; selected_copy } else { u8(173) }
+=== p1975-21 from p1975-20
+@16 17
+|    let key = usize(4);
+=== p1975-22 from p1975-20
+@0 1
+|struct QueueProfile { mode: u8, flags: u8 }
+=== p1975-23 from p1975-22
+@16 17
+|    let key = usize(4);
+=== p1975-24 from p1975-21
+@22 22
+|    let peer = queue@flags;
+@23 24
+=== p1975-25 from p1975-22
+@22 22
+|    let peer = queue@flags;
+@23 24
+=== p1983-1 from nothing
+@0 0
+|/* prior complete C17 */
+=== p1983-2 from p1965-8
+@8 8
+|}
+|
+|fn report_mode(sample: u8) -> u8 {
+|    let reported = sample;
+|    reported
+@20 20
+|    let report = report_mode(updated);
+|    let report_copy = report;
+=== p1983-3 from p1983-2
+@23 24
+|    let sibling = original@flags;
+@25 26
+|    let report = report_mode(u8(192));
+=== p1983-4 from p1983-3
+@25 26
+|    let report = report_mode(sibling);
+=== p1983-5 from p1983-2
+@23 24
+|    let sibling = original@flags;
+=== p1983-6 from p1983-5
+@22 23
+|    let updated = original@flags;
+=== p1983-7 from p1983-5
+@26 27
+|    let report_copy = updated;
+=== p1983-8 from p1983-5
+@11 12
+|    let reported = u8(192);
+=== p1983-9 from p1983-5
+@25 26
+|    let report = report_mode(incoming);
+=== p1983-10 from p1983-5
+@25 26
+|    let report = report_mode(old_again);
+=== p1983-11 from p1983-5
+@24 25
+|    let old_again = u8(11);
+=== p1983-12 from p1983-4
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); narrowed } else { u8(173) }
+@16 17
+|    let key = usize(2);
+=== p1983-13 from p1983-12
+@25 26
+|    let report = report_mode(updated);
+=== p1983-14 from p1983-12
+@0 1
+|struct QueueDescriptor { flags: u8, mode: u8 }
+@16 17
+|    let key = usize(1);
+=== p1983-15 from p1983-14
+@25 26
+|    let report = report_mode(updated);
+=== p1983-16 from p1983-14
+@25 26
+|    let report = report_mode(old_again);
+=== p1983-17 from p1983-13
+@25 26
+|    let report = report_mode(old_again);
+=== p1983-18 from generated/p1983/0a433afb952c.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(173) }
+@25 26
+|    let supplied = sibling;
+|    let report = report_mode(supplied);
+=== p1983-19 from p1983-18
+@25 26
+|    let supplied = updated;
+=== p1983-20 from p1983-5
+@25 26
+|    let supplied = incoming;
+|    let report = report_mode(supplied);
+=== p1983-21 from p1983-18
+@25 26
+|    let supplied = old_again;
+=== p1983-22 from p1983-5
+@21 22
+|    let old = loan_write(original@mode) { |writer| let still_borrowed = original@mode; replace(writer, incoming) };
+=== p1983-23 from p1983-5
+@21 22
+|    let old = loan_write(original@mode) { |writer| let from_writer = report_mode(incoming); replace(writer, from_writer) };
+=== p1983-24 from generated/p1983/0a433afb952c.nl
+@7 8
+|    if (bytes < usize(256)) { let narrowed = u8(bytes); let saved = narrowed; saved } else { u8(173) }
+=== p1983-25 from p1983-24
+@25 26
+|    let report = report_mode(sibling);
+=== p1983-26 from p1983-24
+@25 26
+|    let report = report_mode(old_again);
+=== p1983-27 from p1983-13
+@16 17
+|    let key = usize(1);
+@25 26
+|    let supplied = updated;
+|    let report = report_mode(supplied);
+=== p1983-28 from p1983-27
+@25 26
+|    let supplied = sibling;
+=== p1983-29 from p1983-28
+@25 26
+|    let supplied = old_again;
+=== p1983-30 from p1983-24
+@0 1
+|struct QueueDescriptor { mode: u8, flags: u8 }
+@25 26
+|    let supplied = sibling;
+|    let report = report_mode(supplied);
+=== p1983-31 from p1983-30
+@0 1
+|struct QueueDescriptor { flags: u8, mode: u8 }
+@16 17
+|    let key = usize(1);
+=== p1983-32 from p1983-31
+@25 26
+|    let supplied = updated;
+=== p1983-33 from p1983-30
+@25 26
+|    let supplied = updated;
+=== p1983-34 from p1983-31
+@25 26
+|    let supplied = old_again;
+=== p1983-35 from p1983-30
+@25 26
+|    let supplied = old_again;
+=== p1984-1 from generated/p1984/1ac046250698.nl
+@4 6
+|    let nearby = original@level;
+|    return original@marker;
+=== p1984-2 from generated/p1984/1ac046250698.nl
+@0 1
+|struct ReportFrame { marker: u8, level: u8 }
+@5 6
+|    let selected = original@level;
+|    selected
+=== p1984-3 from p1984-2
+@0 1
+|struct ReportFrame { level: u8, marker: u8 }
+=== p1984-4 from p1984-2
+@3 7
+|    let original = ReportFrame{level: u8(58), marker: u8(197)};
+|    let nearby = original@level;
+|    let selected = original@marker;
+|    let relayed = selected;
+|    return relayed;
+=== p1984-5 from p1984-3
+@4 4
+|    let another = ReportFrame{marker: u8(197), level: u8(58)};
+@5 7
+|    return original@level;
+=== p1993-1 from nothing
+@0 0
+|/* original complete output */
+=== p1993-2 from generated/p1993/07f667ebbb32.nl
+@7 10
+|    keep_byte(incoming)
+=== p1993-3 from generated/p1993/07f667ebbb32.nl
+@7 8
+|    let routed = keep_byte(incoming);
+@9 10
+|    report
+=== p1993-4 from generated/p1993/07f667ebbb32.nl
+@7 8
+|    let routed = keep_byte(u8(53));
+=== p1993-5 from p1993-3
+@9 10
+|    return incoming;
+=== p1993-6 from p1993-5
+@9 10
+|    let another = keep_byte(report);
+|    return another;
+=== p1993-7 from generated/p1993/249cec125dd5.nl
+@0 1
+|struct SampleFrame { fallback: u8, level: u8 }
+@13 18
+|    let first = frame@level;
+|    let second = frame@fallback;
+|    let first_result = report_byte(first);
+|    let second_result = report_byte(second);
+|    let first_report = first_result;
+|    let second_report = second_result;
+|    let retained = frame@fallback;
+=== p2003-1 from generated/p2003/6e927eb20c70.nl
+@0 1
+|struct QueueSettings { priority: u8, options: u8 }
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(167) }
+@17 18
+|    let records = usize(3);
+@23 25
+|    let remembered = u8(47);
+|    let response = read_priority(current);
+=== p2003-2 from p2003-1
+@16 17
+@20 20
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+=== p2003-3 from p2003-2
+@21 22
+|    let current = queue@options;
+@23 24
+|    let remembered = displaced;
+=== p2003-4 from p2003-1
+@23 24
+|    let remembered = displaced;
+@25 26
+|    let reported = current;
+=== p2003-5 from p2003-4
+@21 22
+|    let current = queue@options;
+@25 26
+|    let reported = response;
+=== p2003-6 from p2003-2
+@23 24
+|    let remembered = displaced;
+@25 26
+|    let reported = current;
+=== p2003-7 from p2003-6
+@24 26
+|    let response = read_priority(u8(192));
+|    let reported = response;
+=== p2003-8 from p2003-6
+@25 26
+|    let reported = response;
+=== p2003-9 from p2003-4
+@24 26
+|    let response = read_priority(u8(192));
+|    let reported = response;
+=== p2003-10 from p2003-4
+@25 26
+|    let reported = response;
+=== p2003-11 from p2003-10
+@24 25
+|    let response = read_priority(requested);
+=== p2003-12 from p2003-8
+@24 25
+|    let response = read_priority(requested);
+=== p2003-13 from generated/p2003/6e927eb20c70.nl
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); bounded } else { u8(167) }
+@16 17
+@20 20
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+=== p2003-14 from p2003-13
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-15 from p2003-8
+@0 1
+|struct QueueSettings { options: u8, priority: u8 }
+@24 25
+|    let sample = neighbor;
+|    let response = read_priority(sample);
+=== p2003-16 from p2003-15
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-17 from p2003-16
+@0 1
+|struct QueueSettings { priority: u8, options: u8 }
+@17 18
+|    let records = usize(4);
+=== p2003-18 from p2003-17
+@16 17
+@20 20
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+=== p2003-19 from p2003-15
+@16 17
+|    let records = usize(4);
+@24 25
+|    let sample = requested;
+=== p2003-20 from p2003-16
+@17 18
+|    let records = usize(4);
+@24 25
+|    let sample = requested;
+=== p2003-21 from p2003-20
+@24 25
+|    let sample = remembered;
+=== p2003-22 from p2003-19
+@24 25
+|    let sample = remembered;
+=== p2003-23 from p2003-19
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); let picked = bounded; picked } else { u8(167) }
+@24 26
+|    let response = read_priority(current);
+=== p2003-24 from p2003-23
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-25 from p2003-8
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); let picked = bounded; picked } else { u8(167) }
+@24 25
+|    let response = read_priority(neighbor);
+=== p2003-26 from p2003-25
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-27 from p2003-26
+@17 18
+|    let records = usize(4);
+@24 25
+|    let response = read_priority(remembered);
+=== p2003-28 from p2003-23
+@16 17
+|    let records = usize(3);
+@24 25
+|    let response = read_priority(remembered);
+=== p2003-29 from p2003-28
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-30 from p2003-27
+@16 17
+@20 20
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+=== p2003-31 from p2003-13
+@16 17
+|    let records = usize(3);
+@24 25
+|    let sample = current;
+|    let response = read_priority(sample);
+=== p2003-32 from p2003-31
+@0 1
+|struct QueueSettings { priority: u8, options: u8 }
+@16 17
+|    let records = usize(4);
+=== p2003-33 from p2003-32
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-34 from p2003-31
+@16 16
+|    let queue = QueueSettings{priority: u8(47), options: u8(209)};
+@19 20
+=== p2003-35 from p2003-33
+@17 18
+|    let records = usize(3);
+@24 25
+|    let sample = remembered;
+=== p2003-36 from p2003-32
+@16 17
+|    let records = usize(3);
+@24 25
+|    let sample = remembered;
+=== p2003-37 from p2003-2
+@10 10
+|fn install_priority(place: ref<write,u8>, byte_value: u8) -> u8 {
+|    let prior = replace(place, byte_value);
+|    prior
+|}
+|
+@16 17
+|    let batch = usize(1);
+|    let records = if (batch < usize(2)) { usize(3) } else { usize(4) };
+@20 21
+|    let displaced = loan_write(queue@priority) { |lease| install_priority(lease, requested) };
+=== p2003-38 from p2003-37
+@29 30
+|    let remembered = displaced;
+@31 32
+|    let reported = current;
+=== p2003-39 from p2003-38
+@27 28
+|    let current = queue@options;
+@31 32
+|    let reported = response;
+=== p2003-40 from p2003-38
+@30 32
+|    let response = read_priority(u8(192));
+|    let reported = response;
+=== p2003-41 from p2003-38
+@31 32
+|    let reported = response;
+=== p2003-42 from p2003-41
+@30 31
+|    let response = read_priority(requested);
+=== p2003-43 from p2003-41
+@16 17
+|    let observed = u8(192);
+=== p2003-44 from p2003-42
+@0 1
+|struct QueueSettings { options: u8, priority: u8 }
+@11 13
+|    replace(place, byte_value)
+@30 31
+|    let sample = neighbor;
+|    let response = read_priority(sample);
+=== p2003-45 from p2003-44
+@0 1
+|struct QueueSettings { priority: u8, options: u8 }
+@20 21
+|    let batch = usize(2);
+=== p2003-46 from p2003-45
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); let picked = bounded; picked } else { u8(167) }
+@29 31
+|    let response = read_priority(remembered);
+=== p2003-47 from p2003-42
+@0 1
+|struct QueueSettings { options: u8, priority: u8 }
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); bounded } else { u8(167) }
+@21 22
+|    let batch = usize(2);
+@30 31
+|    let response = read_priority(neighbor);
+=== p2003-48 from p2003-46
+@0 1
+|struct QueueSettings { options: u8, priority: u8 }
+@20 21
+|    let batch = usize(1);
+=== p2003-49 from p2003-45
+@7 8
+|    if (bytes < usize(256)) { let bounded = u8(bytes); bounded } else { u8(167) }
+@29 30
+|    let sample = current;
+=== p2003-50 from p2003-49
+@0 1
+|struct QueueSettings { options: u8, priority: u8 }
+@20 21
+|    let batch = usize(1);
+=== p2003-51 from p2003-44
+@11 12
+|    let prior = replace(place, byte_value);
+|    prior
+@20 21
+|    let batch = usize(2);
+@29 30
+|    let sample = requested;
+=== p2003-52 from p2003-51
+@30 31
+|    let sample = remembered;
+=== p2003-53 from p2003-48
+@11 12
+|    let prior = replace(place, byte_value);
+|    prior
+@20 21
+|    let batch = usize(2);
+@29 30
+|    let response = read_priority(current);
+=== p2003-54 from p2003-46
+@11 12
+|    let prior = replace(place, byte_value);
+|    prior
+@20 21
+|    let batch = usize(1);
+@29 30
+|    let response = read_priority(neighbor);
+=== p2003-55 from p2003-49
+@11 12
+|    let prior = replace(place, byte_value);
+|    prior
+@20 21
+|    let batch = usize(1);
+@29 30
+|    let sample = remembered;
+=== p2007-1 from generated/p2007/251d17ecda31.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(167) }
+@16 17
+|    let key = usize(2);
+@28 31
+|    let used = amount;
+=== p2007-2 from p2007-1
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(1);
+=== p2007-3 from p2007-1
+@25 26
+|    let response = report_limit(neighbor);
+=== p2007-4 from p2007-2
+@25 26
+|    let response = report_limit(neighbor);
+=== p2007-5 from p2007-1
+@16 17
+|    let key = usize(1);
+@25 26
+|    let supplied = remembered;
+|    let response = report_limit(supplied);
+=== p2007-6 from p2007-5
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(2);
+=== p2007-7 from p2007-1
+@25 26
+|    let response = report_limit(remembered);
+@28 29
+|    let accepts = amount < usize(180);
+|    let used = accepts;
+=== p2007-8 from p2007-7
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(1);
+=== p2007-9 from p2007-5
+@25 26
+|    let supplied = current;
+@29 30
+|    let accepts = amount < usize(180);
+|    let used = accepts;
+=== p2007-10 from p2007-9
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(2);
+=== p2007-11 from p2007-9
+@25 26
+|    let supplied = neighbor;
+=== p2007-12 from p2007-10
+@25 26
+|    let supplied = neighbor;
+=== p2007-13 from generated/p2007/251d17ecda31.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(167) }
+@29 30
+|    let selected = if (true) { saved } else { u8(61) };
+=== p2007-14 from p2007-13
+@29 31
+|    let selected = if (accepts) { saved } else { u8(61) };
+|    let used = saved;
+=== p2007-15 from p2007-14
+@26 27
+|    let saved = current;
+@30 31
+|    let used = selected;
+=== p2007-16 from p2007-14
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@30 31
+|    let used = selected;
+=== p2007-17 from p2007-14
+@28 29
+|    let accepts = usize(180) < amount;
+@30 31
+|    let used = selected;
+=== p2007-18 from p2007-14
+@16 17
+|    let key = usize(2);
+@30 31
+|    let used = selected;
+=== p2007-19 from p2007-18
+@25 26
+|    let response = report_limit(neighbor);
+=== p2007-20 from p2007-16
+@25 26
+|    let response = report_limit(neighbor);
+=== p2007-21 from p2007-13
+@29 30
+|    let selected = if (accepts) { saved } else { neighbor };
+=== p2007-22 from p2007-18
+@11 12
+|    let sampled = u8(192);
+@16 17
+|    let key = usize(1);
+=== p2007-23 from p2007-13
+@29 30
+|    let selected = if (accepts) { current } else { u8(61) };
+=== p2007-24 from p2007-15
+@26 28
+|    let saved = response;
+|    let amount = usize(current);
+=== p2007-25 from p2007-18
+@25 26
+|    let response = report_limit(remembered);
+@28 29
+|    let accepts = amount == usize(167);
+=== p2007-26 from p2007-17
+@28 29
+|    let accepts = usize(192) < usize(180);
+=== p2007-27 from p2007-25
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(1);
+=== p2007-28 from p2007-24
+@27 28
+|    let amount = usize(requested);
+=== p2007-29 from p2007-26
+@28 29
+|    let accepts = usize(saved) < usize(180);
+=== p2007-30 from p2007-25
+@16 17
+|    let key = usize(1);
+@25 26
+|    let supplied = current;
+|    let response = report_limit(supplied);
+=== p2007-31 from p2007-30
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(2);
+=== p2007-32 from p2007-30
+@25 26
+|    let supplied = neighbor;
+=== p2007-33 from p2007-31
+@25 26
+|    let supplied = neighbor;
+=== p2007-34 from p2007-30
+@25 26
+|    let supplied = remembered;
+@29 30
+|    let accepts = amount < usize(180);
+=== p2007-35 from p2007-34
+@0 1
+|struct QueueTuning { flags: u8, limit: u8 }
+@16 17
+|    let key = usize(2);
+=== p2011-1 from generated/p2011/53242d7a1d8d.nl
+@7 13
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(155) }
+@24 30
+=== p2011-2 from p2011-1
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); fit } else { u8(155) }
+@11 12
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+|    let records = usize(5);
+@14 15
+=== p2011-3 from p2011-2
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); let chosen = fit; chosen } else { u8(155) }
+@12 13
+|    let records = usize(8);
+=== p2011-4 from p2011-3
+@11 13
+|    let records = usize(5);
+@15 15
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+=== p2011-5 from generated/p2011/53242d7a1d8d.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(155) }
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+@26 30
+=== p2011-6 from p2011-1
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@10 10
+|fn adjust(place: ref<write,u8>, next: u8) -> u8 {
+|    let old = replace(place, next);
+|    old
+|}
+|
+@11 12
+|    let batch = usize(1);
+|    let records = if (batch < usize(2)) { usize(5) } else { usize(8) };
+@15 16
+|    let old = loan_write(limits@window) { |permit| adjust(permit, selected) };
+=== p2011-7 from p2011-4
+@8 8
+|}
+|
+|fn inspect(input: u8) -> u8 {
+|    let copied = input;
+|    copied
+@19 19
+|    let returned = inspect(neighbor);
+|    let saved = returned;
+=== p2011-8 from p2011-7
+@16 17
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+|    let records = usize(8);
+@19 20
+=== p2011-9 from p2011-2
+@8 8
+|}
+|
+|fn inspect(input: u8) -> u8 {
+|    let copied = input;
+|    copied
+@19 19
+|    let observed = previous;
+|    let returned = inspect(observed);
+|    let saved = returned;
+=== p2011-10 from p2011-6
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); fit } else { u8(155) }
+@16 17
+|    let batch = usize(2);
+=== p2011-11 from generated/p2011/53242d7a1d8d.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(155) }
+@27 30
+|    let answer = expanded;
+=== p2011-12 from p2011-11
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-13 from p2011-12
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = previous;
+|    let returned = inspect(observed);
+=== p2011-14 from p2011-7
+@24 25
+|    let returned = inspect(current);
+@26 26
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-15 from p2011-8
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@24 25
+|    let returned = inspect(previous);
+@26 26
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-16 from p2011-14
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-17 from p2011-16
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@24 25
+|    let returned = inspect(previous);
+=== p2011-18 from p2011-11
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+@27 28
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-19 from p2011-18
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-20 from p2011-9
+@24 25
+|    let observed = current;
+@27 27
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-21 from p2011-20
+@24 25
+|    let observed = neighbor;
+=== p2011-22 from p2011-20
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = previous;
+=== p2011-23 from p2011-11
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); fit } else { u8(155) }
+@24 25
+|    let returned = inspect(previous);
+@27 28
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-24 from p2011-15
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+=== p2011-25 from p2011-24
+@24 25
+|    let observed = neighbor;
+=== p2011-26 from p2011-5
+@16 17
+|    let records = usize(5);
+@27 27
+|    let expanded = usize(saved);
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-27 from p2011-19
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = previous;
+|    let returned = inspect(observed);
+=== p2011-28 from p2011-26
+@24 25
+|    let observed = neighbor;
+=== p2011-29 from p2011-28
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = previous;
+=== p2011-30 from p2011-14
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+@27 28
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-31 from p2011-30
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@24 25
+|    let returned = inspect(previous);
+=== p2011-32 from p2011-30
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-33 from p2011-23
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+=== p2011-34 from p2011-33
+@24 25
+|    let observed = neighbor;
+=== p2011-35 from p2011-29
+@24 26
+|    let returned = inspect(current);
+@28 30
+|    let passes = usize(156) < expanded;
+|    let outcome = if (passes) { saved } else { u8(69) };
+|    let answer = outcome;
+=== p2011-36 from p2011-35
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+=== p2011-37 from generated/p2011/53242d7a1d8d.nl
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+=== p2011-38 from p2011-35
+@24 25
+|    let returned = inspect(selected);
+@27 28
+|    let passes = expanded < usize(156);
+=== p2011-39 from p2011-38
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+=== p2011-40 from p2011-35
+@27 29
+|    let passes = expanded < usize(156);
+|    let outcome = if (passes) { saved } else { neighbor };
+=== p2011-41 from generated/p2011/53242d7a1d8d.nl
+@7 8
+|    if (bytes < usize(256)) { u8(bytes) } else { u8(155) }
+@24 25
+|    let returned = inspect(previous);
+=== p2011-42 from p2011-40
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+=== p2011-43 from p2011-39
+@11 12
+|    let copied = u8(160);
+@24 25
+|    let returned = inspect(current);
+=== p2011-44 from p2011-43
+@16 17
+@20 20
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+=== p2011-45 from p2011-44
+@11 12
+|    let copied = input;
+@26 27
+|    let expanded = usize(returned);
+=== p2011-46 from p2011-43
+@11 12
+|    let copied = input;
+@26 27
+|    let expanded = usize(returned);
+=== p2011-47 from p2011-36
+@27 28
+|    let passes = usize(saved) < usize(156);
+=== p2011-48 from p2011-35
+@27 28
+|    let passes = usize(saved) < usize(156);
+=== p2011-49 from p2011-6
+@15 15
+|fn inspect(input: u8) -> u8 {
+|    let copied = input;
+|    copied
+|}
+|
+@25 25
+|    let returned = inspect(current);
+|    let saved = returned;
+=== p2011-50 from p2011-44
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); fit } else { u8(155) }
+@11 12
+|    let copied = input;
+=== p2011-51 from p2011-50
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+@27 28
+|    let passes = expanded == usize(155);
+=== p2011-52 from p2011-50
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@24 25
+|    let returned = inspect(previous);
+=== p2011-53 from p2011-52
+@16 17
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+|    let records = usize(8);
+@19 20
+=== p2011-54 from p2011-50
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-55 from p2011-51
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-56 from p2011-53
+@17 18
+|    let records = usize(5);
+@27 28
+|    let passes = expanded == usize(155);
+=== p2011-57 from p2011-39
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+=== p2011-58 from p2011-41
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+=== p2011-59 from p2011-39
+@24 25
+|    let observed = previous;
+|    let returned = inspect(observed);
+=== p2011-60 from p2011-57
+@24 25
+|    let observed = neighbor;
+=== p2011-61 from p2011-58
+@24 25
+|    let observed = neighbor;
+=== p2011-62 from generated/p2011/53242d7a1d8d.nl
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); let chosen = fit; chosen } else { u8(155) }
+@27 28
+|    let passes = expanded < usize(156);
+=== p2011-63 from p2011-62
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-64 from p2011-37
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); let chosen = fit; chosen } else { u8(155) }
+=== p2011-65 from p2011-64
+@24 25
+|    let returned = inspect(neighbor);
+=== p2011-66 from p2011-53
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+=== p2011-67 from p2011-66
+@24 25
+|    let observed = neighbor;
+=== p2011-68 from p2011-49
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@11 13
+|    replace(place, next)
+@30 31
+|    let returned = inspect(previous);
+@32 32
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-69 from p2011-10
+@15 15
+|fn inspect(input: u8) -> u8 {
+|    let copied = input;
+|    copied
+|}
+|
+@25 25
+|    let observed = previous;
+|    let returned = inspect(observed);
+|    let saved = returned;
+=== p2011-70 from p2011-69
+@11 13
+|    replace(place, next)
+@30 32
+|    let returned = inspect(current);
+@33 33
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-71 from p2011-63
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@24 25
+|    let observed = previous;
+|    let returned = inspect(observed);
+=== p2011-72 from p2011-64
+@16 18
+|    let records = usize(5);
+@20 20
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@24 25
+|    let observed = current;
+|    let returned = inspect(observed);
+=== p2011-73 from p2011-71
+@16 16
+|    let limits = BatchLimits{window: u8(37), marker: u8(211)};
+@19 20
+@28 29
+|    let passes = expanded == usize(155);
+=== p2011-74 from p2011-72
+@24 25
+|    let observed = neighbor;
+=== p2011-75 from p2011-70
+@29 30
+|    let returned = inspect(neighbor);
+=== p2011-76 from p2011-71
+@16 17
+|    let records = usize(5);
+@28 29
+|    let passes = expanded == usize(155);
+=== p2011-77 from p2011-43
+@11 12
+|    let copied = input;
+@17 18
+|    let batch = usize(1);
+|    let records = if (batch < usize(2)) { usize(5) } else { usize(8) };
+=== p2011-78 from p2011-49
+@32 32
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-79 from p2011-78
+@30 31
+|    let returned = inspect(neighbor);
+=== p2011-80 from p2011-78
+@21 23
+|    let records = usize(5);
+@33 34
+|    let passes = expanded < usize(156);
+|    let outcome = if (passes) { saved } else { u8(69) };
+|    let answer = outcome;
+=== p2011-81 from p2011-69
+@0 1
+|struct BatchLimits { window: u8, marker: u8 }
+@33 33
+|    let expanded = usize(saved);
+|    let answer = expanded;
+=== p2011-82 from p2011-68
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); let chosen = fit; chosen } else { u8(155) }
+@20 21
+|    let batch = usize(2);
+@32 33
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-83 from p2011-70
+@20 21
+|    let batch = usize(1);
+@29 30
+|    let observed = current;
+|    let returned = inspect(observed);
+@32 33
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-84 from p2011-83
+@29 30
+|    let observed = neighbor;
+=== p2011-85 from p2011-80
+@0 1
+|struct BatchLimits { marker: u8, window: u8 }
+@11 13
+|    replace(place, next)
+@21 22
+|    let batch = usize(2);
+|    let records = if (batch < usize(2)) { usize(5) } else { usize(8) };
+=== p2011-86 from p2011-85
+@29 30
+|    let returned = inspect(neighbor);
+=== p2011-87 from p2011-81
+@21 22
+|    let batch = usize(1);
+@34 35
+|    let passes = expanded < usize(156);
+|    let answer = passes;
+=== p2011-88 from p2011-85
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); fit } else { u8(155) }
+@29 30
+|    let returned = inspect(previous);
+@32 33
+|    let passes = expanded == usize(155);
+=== p2011-89 from p2011-78
+@33 34
+|    let passes = usize(156) < expanded;
+|    let outcome = if (passes) { saved } else { u8(69) };
+|    let answer = outcome;
+=== p2011-90 from p2011-88
+@7 8
+|    if (bytes < usize(257)) { u8(bytes) } else { u8(155) }
+@11 12
+|    let old = replace(place, next);
+|    old
+@29 30
+|    let returned = inspect(current);
+=== p2011-91 from p2011-89
+@30 31
+|    let returned = inspect(selected);
+@33 34
+|    let passes = expanded < usize(156);
+=== p2011-92 from p2011-89
+@33 35
+|    let passes = expanded < usize(156);
+|    let outcome = if (passes) { saved } else { neighbor };
+=== p2011-93 from p2011-91
+@16 17
+|    let copied = u8(160);
+@30 31
+|    let returned = inspect(current);
+=== p2011-94 from p2011-93
+@16 17
+|    let copied = input;
+@32 33
+|    let expanded = usize(returned);
+=== p2011-95 from p2011-89
+@33 34
+|    let passes = usize(saved) < usize(156);
+=== p2011-96 from p2011-87
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); let chosen = fit; chosen } else { u8(155) }
+@21 22
+|    let batch = usize(2);
+@30 31
+|    let observed = current;
+=== p2011-97 from p2011-96
+@30 31
+|    let observed = neighbor;
+=== p2011-98 from p2011-85
+@20 21
+|    let batch = usize(1);
+@29 30
+|    let observed = current;
+|    let returned = inspect(observed);
+@32 33
+|    let passes = expanded == usize(155);
+=== p2011-99 from p2011-98
+@29 30
+|    let observed = neighbor;
+=== p2011-100 from p2011-82
+@20 21
+|    let batch = usize(1);
+@33 34
+|    let outcome = if (passes) { saved } else { u8(69) };
+|    let answer = outcome;
+=== p2011-101 from p2011-91
+@21 22
+|    let batch = usize(2);
+@30 31
+|    let observed = previous;
+|    let returned = inspect(observed);
+=== p2011-102 from p2011-101
+@21 22
+|    let batch = usize(1);
+@34 35
+|    let passes = expanded == usize(155);
+=== p2011-103 from p2011-93
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); let chosen = fit; chosen } else { u8(155) }
+@16 17
+|    let copied = input;
+=== p2011-104 from p2011-103
+@30 31
+|    let returned = inspect(neighbor);
+=== p2011-105 from p2011-102
+@7 8
+|    if (bytes < usize(256)) { let fit = u8(bytes); fit } else { u8(155) }
+@21 22
+|    let batch = usize(2);
+@30 31
+|    let observed = current;
+=== p2011-106 from p2011-105
+@30 31
+|    let observed = neighbor;
+=== p2014-1 from generated/p2015/66a5549d26bc.nl
+@0 1
+|struct StreamConfig { mode: u8, mark: u8 }
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@15 20
+@21 23
+|    let count = usize(5);
+@25 27
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+|    let old = loan_write(config@mode) { |permit| replace(permit, proposed) };
+@28 31
+|    let neighbor = config@mark;
+|    let prior = old;
+|    let observed = observe_mode(prior);
+@33 38
+|    let use_observed = widened == usize(151);
+|    let choice = if (use_observed) { saved } else { u8(79) };
+|    let selected = choice;
+=== p2014-2 from p2014-1
+@16 17
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+|    let count = usize(3);
+@19 20
+@24 25
+|    let observed = observe_mode(neighbor);
+@27 28
+|    let use_observed = widened < usize(150);
+=== p2014-3 from p2014-2
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@16 17
+@20 20
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+@24 25
+|    let view = current;
+|    let observed = observe_mode(view);
+=== p2014-4 from p2014-3
+@16 17
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+|    let count = usize(5);
+@19 20
+@28 29
+|    let use_observed = widened == usize(151);
+=== p2014-5 from p2014-3
+@0 1
+|struct StreamConfig { mode: u8, mark: u8 }
+@16 17
+|    let packet = usize(1);
+|    let count = if (packet < usize(2)) { usize(3) } else { usize(5) };
+@24 26
+|    let observed = observe_mode(current);
+=== p2014-6 from p2014-3
+@16 17
+|    let packet = usize(2);
+|    let count = if (packet < usize(2)) { usize(3) } else { usize(5) };
+@24 25
+|    let view = prior;
+@28 29
+|    let use_observed = widened == usize(151);
+=== p2014-7 from p2014-2
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@24 25
+|    let observed = observe_mode(prior);
+@30 30
+|    let outgoing = selected;
+|    let result = observe_mode(outgoing);
+|    let stored = result;
+=== p2014-8 from p2014-1
+@16 17
+|    let count = usize(3);
+@24 25
+|    let observed = observe_mode(neighbor);
+@30 30
+|    let outgoing = selected;
+|    let result = observe_mode(outgoing);
+|    let stored = result;
+=== p2014-9 from p2014-8
+@16 17
+|    let count = usize(5);
+@24 25
+|    let view = prior;
+|    let observed = observe_mode(view);
+=== p2014-10 from p2014-9
+@24 25
+|    let view = neighbor;
+@28 29
+|    let use_observed = widened < usize(150);
+=== p2014-11 from p2014-9
+@16 16
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+@19 20
+@24 25
+|    let view = neighbor;
+=== p2014-12 from p2014-6
+@25 27
+|    let observed = observe_mode(prior);
+@32 32
+|    let result = observe_mode(selected);
+|    let stored = result;
+=== p2014-13 from p2014-12
+@16 17
+|    let packet = usize(1);
+@25 26
+|    let view = neighbor;
+|    let observed = observe_mode(view);
+=== p2014-14 from p2014-12
+@25 26
+|    let observed = observe_mode(neighbor);
+@28 29
+|    let use_observed = widened < usize(150);
+@31 32
+|    let outgoing = selected;
+|    let result = observe_mode(outgoing);
+=== p2014-15 from p2014-5
+@15 15
+|fn read_selected(value: u8) -> u8 {
+|    let forwarded = value;
+|    let confirmed = forwarded;
+|    confirmed
+|}
+|
+@16 18
+|    let count = usize(3);
+@31 31
+|    let result = read_selected(saved);
+|    let stored = result;
+=== p2014-16 from p2014-15
+@22 22
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+@25 26
+=== p2014-17 from p2014-15
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@22 23
+|    let count = usize(5);
+@30 31
+|    let observed = observe_mode(prior);
+@36 37
+|    let result = read_selected(selected);
+=== p2014-18 from p2014-6
+@0 1
+|struct StreamConfig { mode: u8, mark: u8 }
+@8 8
+|}
+|
+|fn set_mode(place: ref<write,u8>, value: u8) -> u8 {
+|    let old = replace(place, value);
+|    old
+@21 22
+|    let old = loan_write(config@mode) { |permit| set_mode(permit, proposed) };
+@25 27
+|    let observed = observe_mode(neighbor);
+=== p2014-19 from p2014-17
+@22 23
+|    let count = usize(3);
+@33 34
+|    let use_observed = widened == usize(151);
+=== p2014-20 from p2014-15
+@36 37
+|    let result = read_selected(u8(144));
+=== p2014-21 from p2014-19
+@22 23
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+|    let count = usize(5);
+@25 26
+=== p2014-22 from p2014-16
+@36 37
+|    let result = read_selected(u8(144));
+=== p2014-23 from p2014-16
+@36 37
+|    let result = read_selected(selected);
+=== p2014-24 from p2014-23
+@30 31
+|    let observed = observe_mode(neighbor);
+=== p2014-25 from p2014-19
+@22 23
+|    let count = usize(5);
+@30 31
+|    let observed = observe_mode(current);
+=== p2014-26 from p2014-23
+@37 38
+|    let stored = selected;
+=== p2014-27 from p2014-20
+@16 17
+|    let forwarded = u8(144);
+@36 37
+|    let result = read_selected(selected);
+=== p2014-28 from p2014-27
+@16 17
+|    let forwarded = value;
+@34 35
+|    let choice = if (use_observed) { saved } else { neighbor };
+=== p2014-29 from p2014-27
+@16 17
+|    let forwarded = value;
+@37 38
+|    let stored = selected;
+=== p2014-30 from p2014-23
+@16 17
+|    let forwarded = u8(144);
+=== p2014-31 from p2014-25
+@30 31
+|    let observed = observe_mode(neighbor);
+=== p2014-32 from p2014-23
+@34 35
+|    let choice = if (use_observed) { saved } else { neighbor };
+=== p2014-33 from p2014-18
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@21 22
+|    let packet = usize(1);
+@30 31
+|    let view = prior;
+|    let observed = observe_mode(view);
+@33 34
+|    let use_observed = widened < usize(150);
+=== p2014-34 from p2014-23
+@23 24
+|    let count = usize(5);
+@30 31
+|    let view = prior;
+|    let observed = observe_mode(view);
+=== p2014-35 from p2014-17
+@22 23
+|    let count = usize(3);
+@30 31
+|    let view = neighbor;
+|    let observed = observe_mode(view);
+=== p2014-36 from p2014-21
+@23 24
+|    let count = usize(3);
+@30 31
+|    let view = neighbor;
+|    let observed = observe_mode(view);
+=== p2014-37 from p2014-20
+@33 34
+|    let use_observed = widened == usize(151);
+@36 37
+|    let outgoing = selected;
+|    let result = read_selected(outgoing);
+=== p2014-38 from p2014-34
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@30 32
+|    let observed = observe_mode(neighbor);
+@37 38
+|    let outgoing = selected;
+|    let result = read_selected(outgoing);
+=== p2014-39 from p2014-33
+@11 13
+|    replace(place, value)
+@21 22
+|    let packet = usize(2);
+@30 32
+|    let observed = observe_mode(prior);
+@37 37
+|    let result = observe_mode(selected);
+|    let stored = result;
+=== p2014-40 from p2014-39
+@20 21
+|    let packet = usize(1);
+@32 33
+|    let use_observed = widened == usize(151);
+=== p2014-41 from p2014-37
+@30 31
+|    let view = prior;
+|    let observed = observe_mode(view);
+@33 34
+|    let use_observed = widened < usize(150);
+=== p2014-42 from p2014-41
+@22 22
+|    let config = StreamConfig{mode: u8(46), mark: u8(219)};
+@25 26
+@34 35
+|    let use_observed = widened == usize(151);
+=== p2014-43 from p2014-41
+@22 23
+|    let count = usize(5);
+@30 31
+|    let view = current;
+=== p2014-44 from p2014-42
+@23 24
+|    let count = usize(5);
+@30 31
+|    let view = current;
+=== p2014-45 from p2014-29
+@37 38
+|    let stored = result;
+|    let again = read_selected(stored);
+|    let final = again;
+=== p2014-46 from p2014-23
+@38 38
+|    let again = read_selected(stored);
+|    let final = again;
+=== p2014-47 from p2014-39
+@20 21
+|    let packet = usize(1);
+@29 30
+|    let view = neighbor;
+|    let observed = observe_mode(view);
+=== p2014-48 from p2014-15
+@22 23
+|    let packet = usize(1);
+|    let count = if (packet < usize(2)) { usize(3) } else { usize(5) };
+=== p2014-49 from p2014-48
+@37 38
+|    let result = read_selected(u8(144));
+=== p2014-50 from p2014-48
+@31 32
+|    let observed = observe_mode(neighbor);
+@37 38
+|    let result = read_selected(selected);
+=== p2014-51 from p2014-50
+@16 17
+|    let forwarded = u8(144);
+@31 32
+|    let observed = observe_mode(current);
+=== p2014-52 from p2014-28
+@22 23
+|    let packet = usize(1);
+|    let count = if (packet < usize(2)) { usize(3) } else { usize(5) };
+=== p2014-53 from p2014-48
+@37 39
+|    let result = read_selected(selected);
+|    let stored = selected;
+=== p2014-54 from p2014-50
+@22 23
+|    let packet = usize(2);
+@31 32
+|    let view = prior;
+|    let observed = observe_mode(view);
+=== p2014-55 from p2014-50
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@31 32
+|    let view = current;
+|    let observed = observe_mode(view);
+@34 35
+|    let use_observed = widened == usize(151);
+=== p2014-56 from p2014-50
+@0 1
+|struct StreamConfig { mark: u8, mode: u8 }
+@31 32
+|    let observed = observe_mode(prior);
+@37 38
+|    let outgoing = selected;
+|    let result = read_selected(outgoing);
+=== p2014-57 from p2014-56
+@22 23
+|    let packet = usize(2);
+@31 32
+|    let observed = observe_mode(current);
+=== p2014-58 from p2014-41
+@22 23
+|    let packet = usize(1);
+|    let count = if (packet < usize(2)) { usize(3) } else { usize(5) };
+@34 35
+|    let use_observed = widened == usize(151);
+=== p2014-59 from p2014-58
+@22 23
+|    let packet = usize(2);
+@31 32
+|    let view = current;
+=== p2014-60 from p2014-59
+@31 32
+|    let view = neighbor;
+=== p2014-61 from p2014-53
+@38 39
+|    let stored = result;
+|    let again = read_selected(stored);
+|    let final = again;
+=== p2014-62 from p2014-55
+@8 8
+|}
+|
+|fn set_mode(place: ref<write,u8>, value: u8) -> u8 {
+|    replace(place, value)
+@22 23
+|    let packet = usize(2);
+@27 28
+|    let old = loan_write(config@mode) { |permit| set_mode(permit, proposed) };
+@31 33
+|    let observed = observe_mode(neighbor);
+=== p2014-63 from p2014-48
+@8 8
+|}
+|
+|fn set_mode(place: ref<write,u8>, value: u8) -> u8 {
+|    let old = replace(place, value);
+|    old
+@27 28
+|    let old = loan_write(config@mode) { |permit| set_mode(permit, proposed) };
+=== p2014-64 from p2014-63
+@42 43
+|    let result = read_selected(u8(144));
+=== p2014-65 from p2014-64
+@42 44
+|    let result = read_selected(selected);
+|    let stored = selected;
+=== p2014-66 from p2014-65
+@21 22
+|    let forwarded = u8(144);
+@43 44
+|    let stored = result;
+=== p2014-67 from p2014-62
+@26 27
+|    let packet = usize(1);
+@35 36
+|    let view = current;
+|    let observed = observe_mode(view);
+@38 39
+|    let use_observed = widened < usize(150);
+=== p2014-68 from p2014-65
+@40 41
+|    let choice = if (use_observed) { saved } else { neighbor };
+@43 44
+|    let stored = result;
+=== p2014-69 from p2014-64
+@39 40
+|    let use_observed = widened == usize(151);
+@42 43
+|    let outgoing = selected;
+|    let result = read_selected(outgoing);
+=== p2014-70 from p2014-69
+@36 37
+|    let observed = observe_mode(neighbor);
+=== p2014-71 from p2014-69
+@36 37
+|    let view = prior;
+|    let observed = observe_mode(view);
+@39 40
+|    let use_observed = widened < usize(150);
+=== p2014-72 from p2014-71
+@27 28
+|    let packet = usize(2);
+@40 41
+|    let use_observed = widened == usize(151);
+=== p2014-73 from p2014-71
+@27 28
+|    let packet = usize(2);
+@36 37
+|    let view = current;
+=== p2014-74 from p2014-73
+@36 37
+|    let view = neighbor;
+=== p2014-75 from p2014-65
+@43 44
+|    let stored = result;
+|    let again = read_selected(stored);
+|    let final = again;
+=== p2015-1 from generated/p2015/66a5549d26bc.nl
+@0 1
+|struct StreamConfig { mode: u8, marks: u8 }
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@15 20
+@21 23
+|    let config = StreamConfig{mode: u8(46), marks: u8(219)};
+|    let count = usize(3);
+@25 26
+@32 38
+=== p2015-2 from p2015-1
+@0 1
+|struct StreamConfig { marks: u8, mode: u8 }
+@16 17
+@20 20
+|    let config = StreamConfig{mode: u8(87), marks: u8(219)};
+=== p2015-3 from p2015-1
+@16 18
+|    let count = usize(5);
+@20 20
+|    let config = StreamConfig{mode: u8(46), marks: u8(219)};
+=== p2015-4 from p2015-2
+@16 17
+|    let config = StreamConfig{mode: u8(87), marks: u8(219)};
+|    let count = usize(5);
+@19 20
+=== p2015-5 from p2015-3
+@16 17
+|    let batch = usize(1);
+|    let count = if (batch < usize(2)) { usize(3) } else { usize(5) };
+=== p2015-6 from generated/p2015/66a5549d26bc.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@13 18
+@32 38
+=== p2015-7 from p2015-1
+@26 26
+|    let widened = usize(saved);
+|    let standard = widened < usize(150);
+|    let report = if (standard) { saved } else { prior };
+|    let selected = report;
+=== p2015-8 from p2015-7
+@16 18
+|    let count = usize(5);
+@20 20
+|    let config = StreamConfig{mode: u8(46), marks: u8(219)};
+=== p2015-9 from p2015-7
+@28 29
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-10 from generated/p2015/66a5549d26bc.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@15 20
+@21 23
+|    let count = usize(3);
+@36 38
+=== p2015-11 from p2015-8
+@28 29
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-12 from p2015-10
+@16 17
+|    let config = StreamConfig{mode: u8(87), marks: u8(219)};
+|    let count = usize(5);
+@19 20
+=== p2015-13 from p2015-10
+@28 29
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-14 from p2015-12
+@28 29
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-15 from p2015-6
+@10 10
+|fn install_mode(place: ref<write,u8>, proposed: u8) -> u8 {
+|    let previous = replace(place, proposed);
+|    previous
+|}
+|
+@16 17
+|    let batch = usize(1);
+@21 22
+|    let displaced = loan_write(config@mode) { |permit| install_mode(permit, proposed) };
+=== p2015-16 from p2015-15
+@0 1
+|struct StreamConfig { mode: u8, marks: u8 }
+@21 22
+|    let batch = usize(2);
+@25 26
+|    let config = StreamConfig{mode: u8(46), marks: u8(219)};
+=== p2015-17 from p2015-8
+@16 17
+|    let batch = usize(1);
+|    let count = if (batch < usize(2)) { usize(3) } else { usize(5) };
+=== p2015-18 from generated/p2015/66a5549d26bc.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@13 18
+@36 38
+=== p2015-19 from p2015-17
+@29 30
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-20 from p2015-18
+@29 30
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-21 from generated/p2015/66a5549d26bc.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@21 23
+|    let count = usize(5);
+@30 31
+|    let observed = observe_mode(prior);
+=== p2015-22 from p2015-7
+@13 13
+|}
+|
+|fn encode_report(value: u8) -> u8 {
+|    let report_code = value;
+|    report_code
+@30 30
+|    let sent = encode_report(selected);
+|    let delivered = sent;
+=== p2015-23 from p2015-22
+@21 23
+|    let count = usize(5);
+@25 25
+|    let config = StreamConfig{mode: u8(46), marks: u8(219)};
+=== p2015-24 from p2015-21
+@21 21
+|    let config = StreamConfig{mode: u8(87), marks: u8(219)};
+@24 25
+@29 30
+|    let observed = observe_mode(current);
+=== p2015-25 from p2015-22
+@33 34
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-26 from p2015-23
+@33 34
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-27 from p2015-21
+@21 22
+|    let count = usize(3);
+@29 30
+|    let observed = observe_mode(current);
+=== p2015-28 from p2015-27
+@33 34
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-29 from p2015-24
+@22 23
+|    let count = usize(3);
+@29 30
+|    let observed = observe_mode(neighbor);
+=== p2015-30 from p2015-24
+@33 34
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-31 from p2015-16
+@32 32
+|    let widened = usize(saved);
+|    let standard = widened < usize(150);
+|    let report = if (standard) { saved } else { prior };
+|    let selected = report;
+=== p2015-32 from p2015-15
+@32 32
+|    let widened = usize(saved);
+|    let standard = widened == usize(144);
+|    let report = if (standard) { saved } else { prior };
+|    let selected = report;
+=== p2015-33 from p2015-31
+@34 35
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-34 from p2015-32
+@34 35
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-35 from generated/p2015/66a5549d26bc.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@36 37
+|    let sent = encode_report(prior);
+=== p2015-36 from p2015-35
+@29 30
+|    let prior = u8(87);
+@36 37
+|    let sent = encode_report(selected);
+=== p2015-37 from p2015-23
+@21 22
+|    let batch = usize(1);
+|    let count = if (batch < usize(2)) { usize(3) } else { usize(5) };
+@29 30
+|    let observed = observe_mode(prior);
+=== p2015-38 from p2015-37
+@30 31
+|    let observed = observe_mode(current);
+=== p2015-39 from p2015-38
+@34 35
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-40 from p2015-36
+@29 30
+|    let prior = displaced;
+=== p2015-41 from p2015-40
+@16 17
+|    let report_code = u8(87);
+=== p2015-42 from p2015-40
+@34 35
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2015-43 from p2015-40
+@25 26
+|    let config = StreamConfig{mode: u8(87), marks: u8(87)};
+@34 35
+|    let report = if (standard) { saved } else { neighbor };
+=== p2015-44 from p2015-40
+@34 35
+|    let report = if (standard) { saved } else { neighbor };
+=== p2015-45 from p2015-40
+@34 35
+|    let report = if (standard) { saved } else { proposed };
+=== p2015-46 from p2015-40
+@37 38
+|    let delivered = selected;
+=== p2015-47 from p2015-31
+@20 20
+|fn encode_report(value: u8) -> u8 {
+|    let report_code = value;
+|    report_code
+|}
+|
+@36 36
+|    let sent = encode_report(selected);
+|    let delivered = sent;
+=== p2015-48 from p2015-47
+@35 36
+|    let observed = observe_mode(neighbor);
+=== p2015-49 from p2015-47
+@0 1
+|struct StreamConfig { marks: u8, mode: u8 }
+@26 27
+|    let batch = usize(1);
+@30 31
+|    let config = StreamConfig{mode: u8(87), marks: u8(219)};
+@38 39
+|    let standard = widened == usize(144);
+=== p2015-50 from p2015-47
+@39 40
+|    let report = if (standard) { saved } else { u8(46) };
+=== p2015-51 from p2015-49
+@39 40
+|    let report = if (standard) { saved } else { u8(87) };
+=== p2019-1 from generated/p2019/006526242bde.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@15 20
+@21 23
+|    let receiver = ReceiverMode{mode: u8(42), marker: u8(203)};
+|    let units = usize(3);
+@25 26
+@30 31
+|    let observation = inspect_mode(prior);
+@34 36
+|    let route = if (eligible) { saved } else { u8(11) };
+@37 38
+|    let acknowledged = inspect_mode(selected);
+@39 41
+=== p2019-2 from p2019-1
+@16 18
+|    let units = usize(5);
+@20 20
+|    let receiver = ReceiverMode{mode: u8(42), marker: u8(203)};
+@24 25
+|    let observation = inspect_mode(neighbor);
+@27 28
+|    let eligible = widened == usize(144);
+=== p2019-3 from p2019-1
+@0 1
+|struct ReceiverMode { marker: u8, mode: u8 }
+@15 15
+|fn encode_mode(value: u8) -> u8 {
+|    let encoded = value;
+|    encoded
+|}
+|
+@16 18
+|    let receiver = ReceiverMode{mode: u8(83), marker: u8(203)};
+|    let units = usize(5);
+@24 25
+|    let observation = inspect_mode(current);
+@30 31
+|    let outgoing = selected;
+|    let acknowledged = encode_mode(outgoing);
+=== p2019-4 from p2019-1
+@28 29
+|    let remembered = eligible;
+|    let route = if (eligible) { saved } else { prior };
+@32 32
+|    let wire = if (remembered) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2019-5 from p2019-2
+@28 29
+|    let remembered = eligible;
+|    let route = if (eligible) { saved } else { prior };
+@32 32
+|    let wire = if (remembered) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2019-6 from p2019-3
+@21 23
+|    let units = usize(3);
+@25 25
+|    let receiver = ReceiverMode{mode: u8(83), marker: u8(203)};
+@29 30
+|    let incoming = current;
+|    let observation = inspect_mode(incoming);
+@32 33
+|    let eligible = widened == usize(144);
+=== p2019-7 from generated/p2019/006526242bde.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@34 36
+|    let route = if (eligible) { saved } else { u8(11) };
+@39 41
+=== p2019-8 from generated/p2019/006526242bde.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@39 41
+=== p2019-9 from p2019-6
+@21 22
+|    let kind = usize(4);
+|    let units = if (kind < usize(2)) { usize(3) } else { usize(5) };
+@29 30
+|    let incoming = neighbor;
+@33 34
+|    let eligible = widened < usize(150);
+=== p2019-10 from p2019-3
+@33 34
+|    let remembered = eligible;
+|    let route = if (eligible) { saved } else { prior };
+@38 38
+|    let wire = if (remembered) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2019-11 from p2019-6
+@34 35
+|    let remembered = eligible;
+|    let route = if (eligible) { saved } else { prior };
+@39 39
+|    let wire = if (remembered) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2019-12 from generated/p2019/006526242bde.nl
+@7 8
+|    if (bytes < usize(192)) { let fit = u8(bytes); fit } else { u8(151) }
+@37 38
+|    let acknowledged = encode_mode(saved);
+=== p2019-13 from p2019-12
+@34 35
+|    let remembered = false;
+@37 38
+|    let acknowledged = encode_mode(selected);
+=== p2019-14 from p2019-8
+@39 39
+|    let wire = if (eligible) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2019-15 from p2019-13
+@34 35
+|    let remembered = eligible;
+=== p2019-16 from p2019-14
+@39 40
+|    let wire = if (remembered) { selected } else { u8(11) };
+=== p2019-17 from p2019-15
+@16 17
+|    let encoded = u8(144);
+=== p2019-18 from p2019-14
+@39 40
+|    let wire = if (remembered) { payload } else { neighbor };
+=== p2019-19 from p2019-7
+@8 8
+|}
+|
+|fn install_mode(place: ref<write,u8>, proposed: u8) -> u8 {
+|    let previous = replace(place, proposed);
+|    previous
+@21 22
+|    let kind = usize(4);
+@26 27
+|    let displaced = loan_write(receiver@mode) { |permit| install_mode(permit, proposed) };
+@30 31
+|    let observation = inspect_mode(prior);
+@33 34
+|    let eligible = widened == usize(144);
+=== p2019-20 from p2019-19
+@0 1
+|struct ReceiverMode { marker: u8, mode: u8 }
+@26 27
+|    let kind = usize(1);
+@30 31
+|    let receiver = ReceiverMode{mode: u8(83), marker: u8(203)};
+@35 36
+|    let incoming = current;
+|    let observation = inspect_mode(incoming);
+=== p2019-21 from p2019-11
+@21 22
+|    let kind = usize(4);
+|    let units = if (kind < usize(2)) { usize(3) } else { usize(5) };
+@29 30
+|    let incoming = neighbor;
+@33 34
+|    let eligible = widened < usize(150);
+=== p2019-22 from p2019-19
+@39 40
+|    let remembered = eligible;
+|    let route = if (eligible) { saved } else { u8(119) };
+@43 43
+|    let wire = if (remembered) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2019-23 from p2019-20
+@40 41
+|    let remembered = eligible;
+|    let route = if (eligible) { saved } else { u8(119) };
+@44 44
+|    let wire = if (remembered) { payload } else { u8(11) };
+|    let reported = wire;
+=== p2021-1 from nothing
+@0 0
+|/* existing complete C17 output */
+=== p2021-2 from generated/p2021/600dd2fb39e6.nl
+@0 1
+|struct DialReading { gain: u8, band: u8 }
+@3 10
+|    let sample = DialReading{gain: u8(37), band: u8(219)};
+@13 14
+|    report
+=== p2021-3 from p2021-2
+@4 6
+|    let other = sample@gain;
+|    let chosen = sample@band;
+=== p2021-4 from p2021-2
+@3 4
+|    let sample = DialReading{band: u8(219), gain: u8(37)};
+=== p2021-5 from p2021-3
+@3 4
+|    let sample = DialReading{band: u8(219), gain: u8(37)};
+=== p2021-6 from p2021-5
+@0 1
+|struct DialReading { band: u8, gain: u8 }
+@7 8
+|    return report;
+=== p2021-7 from generated/p2021/7079a39cde97.nl
+@3 10
+|    let sample = DialReading{gain: u8(37), band: u8(219)};
+=== p2021-8 from p2021-7
+@3 4
+|    let sample = DialReading{band: u8(219), gain: u8(37)};
+=== p2021-9 from p2021-6
+@3 4
+|    let sample = DialReading{gain: u8(37), band: u8(219)};
+=== p2021-10 from p2021-5
+@3 4
+|    let raw_band = u8(255);
+|    let packed_band = byte(raw_band);
+|    let sample = DialReading{gain: u8(0), band: u8(packed_band)};
+=== p2021-11 from p2021-2
+@3 4
+|    let raw_gain = u8(0);
+|    let packed_gain = byte(raw_gain);
+|    let sample = DialReading{gain: u8(packed_gain), band: u8(255)};
+=== p2021-12 from generated/p2021/600dd2fb39e6.nl
+@3 6
+|    let raw_gain = u8(0);
+@7 10
+|    let sample = DialReading{band: u8(255), gain: u8(packed_gain)};
+=== p2021-13 from p2021-9
+@3 4
+|    let raw_band = u8(255);
+|    let packed_band = byte(raw_band);
+|    let sample = DialReading{band: u8(packed_band), gain: u8(0)};
+=== p2021-14 from p2021-10
+@3 4
+|    let raw_gain = u8(37);
+|    let packed_gain = byte(raw_gain);
+|    let raw_band = u8(219);
+@5 6
+|    let sample = DialReading{gain: u8(packed_gain), band: u8(packed_band)};
+=== p2021-15 from generated/p2021/7079a39cde97.nl
+@0 1
+|struct DialReading { gain: u8, band: u8 }
+@7 10
+|    let sample = DialReading{band: u8(packed_band), gain: u8(packed_gain)};
+@13 14
+|    report
+=== p2021-16 from p2021-15
+@8 10
+|    let other = sample@gain;
+|    let chosen = sample@band;
+=== p2021-17 from p2021-14
+@8 10
+|    let other = sample@band;
+|    let chosen = sample@gain;
+=== p2021-18 from p2021-17
+@0 1
+|struct DialReading { band: u8, gain: u8 }
+@11 12
+|    return report;
+=== p2021-19 from p2021-16
+@0 1
+|struct DialReading { band: u8, gain: u8 }
+@11 12
+|    return report;
+=== p2021-20 from p2021-19
+@8 10
+|    let other = sample@band;
+|    let chosen = sample@gain;
+=== p2021-21 from p2021-18
+@8 10
+|    let other = sample@gain;
+|    let chosen = sample@band;
+=== p2021-22 from p2021-20
+@7 8
+|    let sample = DialReading{band: u8(packed_band), gain: u8(byte(raw_gain))};
+@17 17
+|    assert(published == u8(37));
+=== p2021-23 from generated/p2021/cc650cd610bc.nl
+@0 1
+|struct DialReading { gain: u8, band: u8 }
+@13 14
+|    report
+=== p2021-24 from p2021-14
+@7 8
+|    let opened_gain = u8(packed_gain);
+|    let opened_band = u8(packed_band);
+|    let sample = DialReading{gain: opened_gain, band: opened_band};
+=== p2021-25 from p2021-23
+@10 12
+|    let other = sample@gain;
+|    let chosen = sample@band;
+=== p2021-26 from p2021-24
+@10 12
+|    let other = sample@band;
+|    let chosen = sample@gain;
+=== p2021-27 from p2021-24
+@0 1
+|struct DialReading { band: u8, gain: u8 }
+@13 14
+|    return report;
+=== p2021-28 from generated/p2021/cc650cd610bc.nl
+@13 14
+|    return report;
+=== p2021-29 from p2021-28
+@10 12
+|    let other = sample@gain;
+|    let chosen = sample@band;
+=== p2021-30 from p2021-27
+@10 12
+|    let other = sample@band;
+|    let chosen = sample@gain;
+=== p2021-31 from p2021-28
+@13 14
+|    return u8(37);
+@19 19
+|    assert(published == u8(37));
+=== p2021-32 from p2021-31
+@13 14
+|    return opened_gain;
+=== p2021-33 from p2021-31
+@10 11
+|    let other = loan_write(sample@band) { |writer| replace(writer, u8(219)) };
+@13 14
+|    return report;
+=== p2021-34 from p2021-31
+@13 14
+|    let spare = DialReading{gain: u8(37), band: u8(219)};
+|    return spare@gain;
+=== p2095-1 from nothing
+@0 0
+|previous complete C17 output
+=== p2095-2 from generated/p2095/17e6ddc498af.nl
+@8 9
+|    let extent = usize(205);
+@12 19
+|    if (remaining < width) { return unit; } else { unit };
+|    let displaced = loan_write(destination@mode) { |slot| replace(slot, u8(173)) };
+=== p2095-3 from p2095-2
+@8 9
+|    let extent = usize(203);
+=== p2095-4 from p2175/mixed-local-scalars.nl
+@8 9
+|    let extent = usize(205);
+@12 16
+|    let displaced = if (remaining < width) {
+@18 20
+|        { loan_write(destination@mode) { |slot| replace(slot, u8(173)) } }
+=== p2095-5 from p2095-4
+@15 16
+|        loan_write(destination@mode) { |slot| replace(slot, { u8(173) }) }
+=== p2095-6 from p2095/decoder.nl
+@12 16
+|    let displaced = if (remaining < width) {
+|        { return unit; }
+=== p2095-7 from p2095-6
+@8 9
+|    let extent = usize(205);
+=== p2095-8 from p2095-5
+@15 16
+|        loan_write(destination@mode) { |slot| replace(slot, u8(173)); u8(39) }
+=== p2095-9 from p2095-7
+@12 14
+|    let displaced = if (too_short(remaining, width)) {
+|        return unit;
+=== p2095-10 from p2095-5
+@15 16
+|        loan_write(destination@mode) { |slot| let old = replace(slot, u8(173)); old }
+=== p2095-11 from p2095-10
+@15 16
+|        loan_write(destination@mode) { |slot| let next = { u8(173) }; replace(slot, next) }
+=== p2095-12 from p2095-11
+@15 16
+|        let next = { u8(173) }; loan_write(destination@mode) { |slot| replace(slot, next) }
+=== p2095-13 from p2095-3
+@12 13
+|    let short = too_short(remaining, width);
+|    let decision = short;
+|    if (decision) { return unit; } else { unit };
+=== p2095-14 from p2095-13
+@8 9
+|    let extent = usize(205);
+=== p2095-15 from p2095/decoder.nl
+@10 11
+|    let remaining = usize(53);
+=== p2095-16 from p2095/decoder.nl
+@12 13
+|    let short = too_short(width, remaining);
+=== p2095-17 from p2095/decoder.nl
+@0 1
+|struct DecodeDestination { marker: u8, mode: u8 }
+@8 9
+|    let extent = usize(205);
+=== p2095-18 from p2095/decoder.nl
+@8 9
+|    let extent = usize(205);
+=== p2095-19 from generated/p2095/17e6ddc498af.nl
+@8 9
+|    let extent = usize(204);
+=== p2095-20 from p2095/decoder.nl
+@15 16
+|        { return unit; }
+=== p2095-21 from p2095-18
+@17 18
+|        loan_write(destination@mode) { |slot| replace(slot, { u8(173) }) }
+=== p2095-22 from p2095-21
+@17 18
+|        { loan_write(destination@mode) { |slot| replace(slot, u8(173)) } }
+=== p2095-23 from p2095-18
+@15 16
+|        { return unit; }
+=== p2095-24 from p2095-21
+@17 18
+|        loan_write(destination@mode) { |slot| replace(slot, u8(173)); u8(39) }
+=== p2095-25 from p2095-21
+@17 18
+|        loan_write(destination@mode) { |slot| let old = replace(slot, u8(173)); old }
+=== p2095-26 from p2095-21
+@17 18
+|        let next = { u8(173) }; loan_write(destination@mode) { |slot| replace(slot, next) }
+=== p2095-27 from p2095-21
+@17 18
+|        loan_write(destination@mode) { |slot| let next = { u8(173) }; replace(slot, next) }
+=== p2095-28 from p2095-9
+@0 1
+|struct DecodeDestination { marker: u8, mode: u8 }
+@8 9
+|    let extent = usize(203);
+@13 13
+|        let seen_mode = destination@mode;
+|        let seen_marker = destination@marker;
+=== p2095-29 from p2095/decoder.nl
+@15 15
+|        let seen_mode = destination@mode;
+|        seen_mode;
+=== p2095-30 from p2095/decoder.nl
+@12 12
+|    loan_write(destination@mode) { |slot| replace(slot, u8(77)) };
+=== p2095-31 from p2095/decoder.nl
+@15 15
+|        loan_write(destination@mode) { |slot| replace(slot, u8(77)) };
+=== p2095-32 from p2095-29
+@16 16
+|        let seen_marker = destination@mode;
+@17 17
+|        seen_marker;
+=== p2095-33 from p2095-32
+@8 9
+|    let extent = usize(205);
+@16 17
+|        let seen_marker = destination@marker;
+=== p2095-34 from p2095-33
+@8 9
+|    let extent = usize(203);
+=== p2095-35 from p2095-33
+@8 9
+|    let extent = usize(204);
+=== p2095-36 from p2095-34
+@2 3
+|fn too_short(requested: usize, remaining: usize) -> bool {
+@12 13
+|    let short = too_short(width, remaining);
+=== p2095-37 from p2095-34
+@19 20
+|        { return unit; }
+=== p2095-38 from p2095-33
+@19 20
+|        { return unit; }
+=== p2095-39 from p2095-34
+@19 19
+|        loan_write(destination@mode) { |slot| replace(slot, u8(77)) };
+=== p2103-1 from nothing
+@0 0
+|prior output
+=== p2103-2 from p2103/caller.nl
+@0 1
+|struct ParcelMeta { service: u8, band: u8 }
+@13 16
+|    let displaced = if (insufficient(remaining, width)) {
+@23 24
+=== p2103-3 from p2103/caller.nl
+@13 16
+|    let displaced = if (remaining < width) {
+=== p2103-4 from p2103-3
+@20 21
+|        let observed = parcel@service;
+=== p2103-5 from p2103/caller.nl
+@15 16
+|    if (short) {
+@21 26
+|    } else { unit };
+|    let displaced = loan_write(parcel@band) { |cell| replace(cell, u8(132)) };
+=== p2103-6 from p2103-5
+@9 10
+|    let extent = usize(274);
+=== p2103-7 from p2103/caller.nl
+@22 24
+=== p2103-8 from p2103-7
+@22 23
+|        let observed = parcel@service;
+|        loan_write(parcel@band) { |cell| replace(cell, observed) }
+=== p2103-9 from p2103/caller.nl
+@9 10
+|    let extent = usize(274);
+=== p2103-10 from p2103-9
+@9 10
+|    let extent = usize(275);
+=== p2103-11 from p2103/caller.nl
+@22 23
+|        let observed = parcel@service;
+=== p2103-12 from p2103-9
+@20 21
+|        { return unit; }
+=== p2103-13 from p2103-11
+@22 23
+|        let observed = { parcel@band };
+=== p2103-14 from p2103/caller.nl
+@20 21
+|        { return unit; }
+=== p2103-15 from p2103-13
+@22 25
+|        loan_write(parcel@band) { |cell|
+|            let observed = parcel@service;
+|            observed;
+|            replace(cell, u8(132))
+|        }
+=== p2103-16 from p2103/caller.nl
+@22 22
+|        let displaced_here = loan_write(parcel@band) { |cell| replace(cell, u8(132)) };
+@24 25
+|        displaced_here
+=== p2103-17 from p2103/caller.nl
+@24 24
+|        let extra = parcel@service;
+|        extra;
+=== p2103-18 from p2103-13
+@9 9
+|    let other = ParcelMeta{band: u8(57), service: u8(218)};
+@22 23
+|        let observed = other@band;
+=== p2103-19 from p2103-17
+@24 26
+|        loan_write(parcel@band) { |cell| replace(cell, u8(132)) };
+=== p2106-1 from nothing
+@0 0
+|previous complete C output
+=== p2106-2 from generated/p2106/c1127b95a532.nl
+@12 15
+|    let required = usize(16);
+=== p2106-3 from p2106/caller.nl
+@15 18
+|    let displaced = if (available < required) {
+=== p2106-4 from p2106-3
+@12 13
+|    let field_end = usize(25);
+=== p2106-5 from p2106-3
+@0 1
+|struct ReceiveTag { version: u8, route: u8 }
+@15 16
+|    let displaced = if (needs_more(available, required)) {
+=== p2106-6 from p2106-2
+@22 22
+|        let observed = tag@version;
+|        observed;
+=== p2106-7 from p2106-3
+@22 22
+|        let observed = tag@version;
+|        observed;
+=== p2106-8 from p2106/caller.nl
+@11 12
+|    let available = usize(17);
+=== p2106-9 from p2106/caller.nl
+@17 18
+|    if (short) {
+@23 26
+|    } else { unit };
+|    let displaced = loan_write(tag@route) { |slot| replace(slot, u8(146)) };
+=== p2106-10 from p2106-9
+@9 10
+|    let input_end = usize(144);
+=== p2106-11 from generated/p2106/c1127b95a532.nl
+@12 13
+|    let field_end = usize(25);
+=== p2106-12 from p2106/caller.nl
+@9 10
+|    let input_end = usize(128);
+=== p2106-13 from p2106/caller.nl
+@14 15
+|    let required = field_end + field_start;
+=== p2106-14 from p2106-12
+@9 10
+|    let input_end = usize(144);
+=== p2106-15 from p2106-14
+@9 10
+|    let input_end = usize(145);
+=== p2106-16 from p2106/caller.nl
+@24 24
+|        let observed = tag@version;
+|        observed;
+=== p2106-17 from p2106/caller.nl
+@24 24
+|        loan_write(tag@route) { |slot| replace(slot, u8(146)) };
+=== p2109-1 from nothing
+@0 0
+|prior complete C17
+=== p2109-2 from p2109/caller.nl
+@18 19
+|    if (short) {
+@20 23
+|    } else { unit };
+|    let displaced = loan_write(tag@lane) { |slot| replace(slot, u8(149)) };
+=== p2109-3 from generated/p2109/013985f3e416.nl
+@9 10
+|        if (cursor < usize(11)) {
+=== p2109-4 from p2109-2
+@10 11
+|        if (cursor < usize(17)) {
+=== p2109-5 from generated/p2109/013985f3e416.nl
+@9 10
+|        if (cursor < usize(17)) {
+=== p2109-6 from p2109/caller.nl
+@0 1
+|struct ScanTag { revision: u8, lane: u8 }
+@10 11
+|        if (cursor < usize(2)) {
+=== p2109-7 from p2109/caller.nl
+@17 18
+|    let short = usize(14) < exit_cursor;
+=== p2109-8 from p2109-7
+@10 11
+|        if (cursor < usize(14)) {
+=== p2109-9 from p2109-7
+@10 11
+|        if (cursor < usize(17)) {
+=== p2109-10 from p2109/caller.nl
+@10 11
+|        if (cursor < usize(14)) {
+=== p2109-11 from p2109/caller.nl
+@4 5
+|    let input_end = usize(15);
+=== p2109-12 from p2109-10
+@5 6
+|    let field_end = usize(24);
+=== p2109-13 from p2109-10
+@10 11
+|        if (cursor < usize(17)) {
+=== p2109-14 from p2109/caller.nl
+@8 9
+|    let last_start = { input_end - needed };
+=== p2109-15 from p2109-14
+@10 11
+|        if (cursor < usize(17)) {
+=== p2109-16 from p2109-10
+@17 18
+|    let threshold = last_start;
+|    let short = threshold < exit_cursor;
+=== p2109-17 from p2109-13
+@21 21
+|        loan_write(tag@lane) { |slot| replace(slot, u8(149)) };
+=== p2109-18 from p2109-17
+@10 11
+|        if (cursor < usize(11)) {
+=== p2112-1 from p2112/caller.nl
+@21 23
+|        loan_write(destination@active) { |slot| replace(slot, u8(147)) }
+=== p2112-2 from p2112/caller.nl
+@17 19
+|    let displaced = if (last_start < exit_cursor) {
+=== p2112-3 from p2112/caller.nl
+@1 1
+|
+|fn insufficient(remaining: usize, width: usize) -> bool {
+|    let result = remaining < width;
+|    return result;
+|}
+@9 18
+|    let cursor = usize(15);
+|    let remaining = input_end - cursor;
+|    let short = insufficient(remaining, needed);
+=== p2112-4 from p2112/caller.nl
+@18 19
+|    if (short) {
+@20 24
+|    } else { unit };
+|    let incoming = destination@staged;
+|    let displaced = loan_write(destination@active) { |slot| replace(slot, incoming) };
+=== p2112-5 from p2112-4
+@10 11
+|        if (cursor < usize(21)) {
+=== p2112-6 from generated/p2112/7ba2868c62e4.nl
+@9 10
+|        if (cursor < usize(21)) {
+=== p2112-7 from p2112/caller.nl
+@0 1
+|struct ModeState { staged: u8, active: u8 }
+@10 11
+|        if (cursor < usize(3)) {
+=== p2112-8 from p2112/caller.nl
+@17 18
+|    let short = usize(18) < exit_cursor;
+=== p2112-9 from p2112-8
+@10 11
+|        if (cursor < usize(21)) {
+=== p2112-10 from p2112/caller.nl
+@3 4
+|    let destination = ModeState{active: u8(67), staged: u8(119)};
+=== p2112-11 from p2112/caller.nl
+@5 6
+|    let field_end = usize(26);
+@10 11
+|        if (cursor < usize(18)) {
+=== p2112-12 from p2112/caller.nl
+@10 11
+|        if (cursor < usize(21)) {
+=== p2112-13 from p2112/caller.nl
+@17 18
+|    let short = exit_cursor < last_start;
+=== p2112-14 from p2112-13
+@10 11
+|        if (cursor < usize(21)) {
+=== p2112-15 from p2112-11
+@5 6
+|    let field_end = usize(25);
+=== p2112-16 from p2112/caller.nl
+@22 23
+|        incoming;
+|        loan_write(destination@active) { |slot| replace(slot, u8(203)) }
+=== p2112-17 from p2112-16
+@10 11
+|        if (cursor < usize(21)) {
+=== p2112-18 from p2112-17
+@21 24
+|        loan_write(destination@active) { |slot|
+|            let incoming = destination@staged;
+|            replace(slot, incoming)
+|        }
+=== p2112-19 from p2112-18
+@10 11
+|        if (cursor < usize(15)) {
+=== p2112-20 from p2112/caller.nl
+@4 4
+|    let other = ModeState{active: u8(67), staged: u8(121)};
+@21 22
+|        let incoming = other@staged;
+=== p2112-21 from p2112-20
+@4 5
+|    let other = ModeState{active: u8(67), staged: u8(203)};
+=== p2112-22 from p2112-21
+@11 12
+|        if (cursor < usize(21)) {
+=== p2112-23 from p2112/caller.nl
+@22 22
+|        let previous = destination@active;
+|        previous;
+=== p2112-24 from p2112-23
+@10 11
+|        if (cursor < usize(21)) {
+=== p2112-25 from p2112/caller.nl
+@22 22
+|        loan_write(destination@active) { |slot| replace(slot, incoming) };
+=== p2112-26 from p2112-25
+@10 11
+|        if (cursor < usize(21)) {
+=== p2127-1 from nothing
+@0 0
+|prior verified output
+=== p2127-2 from generated/p2127/cb08f3f54392.nl
+@2 3
+|    let packet = Measure<usize>{amount: usize(0), marker: u8(19)};
+=== p2127-3 from generated/p2127/05ecff9cd3c8.nl
+@2 3
+|    let packet = Measure<usize>{amount: usize(300), marker: u8(19)};
+=== p2127-4 from generated/p2127/05ecff9cd3c8.nl
+@2 3
+|    let packet = Measure<usize>{amount: usize(300), missing: u8(19)};
+=== p2127-5 from p2127-3
+@3 4
+|    let Measure<usize>{marker, missing} = packet;
+@5 6
+|    let saved_amount = missing;
+=== p2127-6 from generated/p2127/05ecff9cd3c8.nl
+@2 3
+|    let packet = Measure<usize>{amount: usize(300), marker: usize(19)};
+=== p2127-7 from p2127-3
+@5 6
+|    let saved_amount = amount + usize(1);
+=== p2127-8 from generated/p2127/05ecff9cd3c8.nl
+@2 3
+|    let packet = Measure<usize>{amount: usize(100) + usize(200), marker: u8(19)};
+=== p2127-9 from p2127-8
+@2 3
+|    let packet = Measure<usize>{amount: usize(18446744073709551615), marker: u8(19)};
+=== p2127-10 from p2127-8
+@2 3
+|    let input = usize(300);
+|    let packet = Measure<usize>{amount: input, marker: u8(19)};
+=== p2127-11 from p2127-8
+@0 1
+|struct read_slot<Count> { marker: u8, amount: Count }
+@2 4
+|    let packet = read_slot<usize>{amount: usize( // count
+|        300 ), marker: u8(19)};
+|    let read_slot<usize>{amount, marker} = packet;
+=== p2127-12 from generated/p2127/af494c848229.nl
+@9 10
+|    let Receipt<u8>{tag, count} = small;
+=== p2127-13 from generated/p2127/af494c848229.nl
+@9 10
+|    let Receipt<usize>{tag, count} = wide;
+=== p2127-14 from p2127/mixed.nl
+@6 9
+|    let small = Receipt<usize>{tag: u8(31), count: usize(301)};
+=== p2127-15 from p2127-14
+@9 10
+|    let Receipt<usize>{tag, count} = small;
+=== p2127-16 from p2127-15
+@6 7
+|    let small = Receipt<usize>{tag: u8(73), count: usize(513)};
+=== p2127-17 from p2127/mixed.nl
+@11 12
+|    let Receipt<byte>{tag, count} = small;
+=== p2127-18 from p2127/mixed.nl
+@11 11
+|    let spare = Receipt<usize>{tag: marker, count: usize(513)};
+=== p2143-1 from nothing
+@0 0
+|KEEP
+=== p2143-2 from nothing
+@0 0
+|UNCHANGED
+=== p2143-3 from p2099/else-direct-27.nl
+@0 1
+|struct Route { neighbour: u8, value: u8 }
+@3 4
+|    let cell = Route{neighbour: u8(211), value: u8(67)};
+@9 10
+|        loan_write(cell@value) { |target| replace(target, u8(181)) }
+@11 12
+|        { { return unit; } }
+=== p2143-4 from p2143-3
+@4 5
+|    let final = usize(120);
+=== p2143-5 from p2143-4
+@8 9
+|    let previous = if (left < width) {
+|        { { return unit; } }
+|    } else {
+@10 12
+=== p2143-6 from p2143-5
+@4 5
+|    let final = usize(118);
+=== p2146-1 from generated/p2146/bfca43dfcb9e.nl
+@0 1
+|struct Gauge { stamp: u8, limit: u8 }
+@3 5
+|    let displaced = replace(slot, value);
+@9 14
+|    let gauge = Gauge{stamp: u8(219), limit: u8(91)};
+|    let request = u8(0);
+|    let previous = loan_write(gauge@limit) { |permit|
+|        tune(permit, request)
+=== p2146-2 from p2146-1
+@0 1
+|struct Gauge { limit: u8, stamp: u8 }
+@8 10
+|    let gauge = Gauge{stamp: u8(233), limit: u8(46)};
+|    let request = u8(179);
+=== p2146-3 from p2146-1
+@3 4
+|    let target = slot;
+|    let displaced = replace(target, value);
+=== p2146-4 from p2146-2
+@3 4
+|    let target = slot;
+|    let displaced = replace(target, value);
+=== p2146-5 from p2146-1
+@11 12
+|        let access = permit;
+|        tune(access, request)
+=== p2146-6 from p2146-2
+@11 12
+|        let access = permit;
+|        tune(access, request)
+=== p2146-7 from generated/p2146/bfca43dfcb9e.nl
+@5 6
+|    u8(46)
+@11 12
+|    let previous = loan_write(gauge@limit) { |permit|
+=== p2146-8 from p2146-3
+@12 13
+|        let access = permit;
+|        tune(access, request)
+=== p2146-9 from p2146-7
+@5 6
+|    displaced
+=== p2146-10 from p2146-9
+@13 14
+|        let other = request;
+|        tune(access, other)
+=== p2146-11 from p2146-9
+@5 5
+|    let again = replace(target, value);
+=== p2146-12 from p2146-8
+@5 6
+|    return displaced;
+@13 14
+|        let access_copy = access;
+|        tune(access_copy, request)
+=== p2146-13 from p2146-11
+@4 6
+|    let target_copy = target;
+|    let displaced = replace(target_copy, value);
+@14 15
+|        let access_copy = access;
+|        tune(access_copy, request)
+=== p2208-1 from p2208/escaping-loan-binding.nl
+@10 10
+|        let unrelated = requested;
+@11 12
+|        let relayed = prior;
+|        relayed
+=== p2212-1 from p2212/helper-discard-0.nl
+@9 11
+|        change_mode(cell, u8(149))
+=== p2212-2 from p2212/helper-discard-copy-1.nl
+@10 12
+|        update_slot(permit, desired)
+=== p2212-3 from generated/p2212/868e174d30ab.nl
+@11 12
+|        let old = displaced;
+|        // Copy the old value.
+|        old
+@16 17
+|    let relayed = result;
+|    relayed
+=== p2234-1 from nothing
+@0 0
+|complete prior C output ÿ
+=== p2234-2 from p2095-10
+@0 6
+|struct Rate { clock: usize, divider: usize }
+@7 22
+|    let request = Rate{clock: usize(62400), divider: usize(200)};
+|    let quotient = request@clock / usize(200);
+|    quotient;
+=== p2234-3 from p1707/source/nested-0.nl
+@0 3
+|fn quotient(n: usize, divisor: usize) -> usize {
+|    if (usize(0) != divisor) {
+|        n / divisor
+@4 5
+|        usize(17)
+@7 13
+@14 19
+|    let nonzero = quotient(usize(62400), usize(200));
+|    let zero = quotient(usize(62400), usize(0));
+|    nonzero;
+|    zero;
+=== p2234-4 from generated/p2234/baa1a2d206b4.nl
+@6 6
+|    if (rate == usize(0)) { unit } else { unit };
+=== p2234-5 from generated/p2234/baa1a2d206b4.nl
+@6 6
+|    if (rate == usize(0)) {
+|        return SerialStage { plan: plan, status: u8(2), ticket: ticket };
+|    } else {
+|        unit
+|    };
+@7 9
+|        let divider = requested@clock / rate;
+=== p2234-6 from p2234-5
+@7 7
+|        unit
+|    } else {
+@8 10
+@12 13
+|        let clock = requested@clock;
+|        let divider = clock / rate;
+=== p2234-7 from p2234-5
+@12 13
+|        let clock = requested@clock;
+|        let divider = clock / rate;
+=== p2234-8 from p2234-6
+@6 7
+|    if (usize(0) != rate) {
+=== p2234-9 from p2234-7
+@13 13
+|        let rate = usize(0);
+=== p2234-10 from p2234-7
+@6 7
+|    let other = requested@clock;
+|    if (other == usize(0)) {
+=== p2287-1 from generated/p2287/6a52276ded64.nl
+@2 4
+|    let usize = u8(9);
+|    let observed = usize(n);
+=== p2287-2 from generated/p2287/6a52276ded64.nl
+@0 0
+|fn u16(n: u8) -> u8 { n + u8(0) }
+|
+@1 3
+|    let n = u8(13);
+=== p2287-3 from p2287-1
+@1 4
+|    let octet = u8(43);
+|    let widened = usize(octet);
+|    let observed = u16(widened);
+=== p2287-4 from generated/p2287/12e0e1cbb8df.nl
+@0 2
+|fn calculate(n: i8) -> i16 {
+|    i16(n * i8(1))
+@5 6
+|    let observed = calculate(i8(-17));
+=== p2287-5 from p2287-4
+@1 2
+|    i16(n) - i16(0)
+@5 6
+|    let observed = calculate(i8(-128));
+=== p2287-6 from p2287-2
+@0 1
+|fn copy_octet(n: u8) -> u8 { n + u8(0) }
+@4 5
+|    let observed = copy_octet(n);
+=== p2287-7 from p2287-1
+@0 0
+|fn narrow(n: u8) -> u16 { u16(n) }
+|
+@2 4
+|    let narrow = u8(9);
+|    let observed = narrow(n);
+=== p2287-8 from p2287-5
+@0 2
+|fn calculate(n: u8, extra: bool) -> usize {
+|    usize(n)
+@5 6
+|    let observed = calculate(u8(229), u8(2) == u8(2));
+=== p2287-9 from p2287-4
+@0 3
+|fn actual(n: i8) -> i8 { n }
+|
+|fn calculate(n: i8) -> i16 { i16(actual(n)) - i16(0) }
+=== p2287-10 from p2287-5
+@0 2
+|fn calculate(n: u8, extra: bool) -> u16 {
+|    let wide = u16(n);
+|    wide
+@5 6
+|    let observed = calculate(u8(251), u8(1) == u8(1));
+=== p2287-11 from generated/p2287/6aa6d791548c.nl
+@0 2
+|fn calculate(n: i16) -> u8 {
+|    if (i16(0) <= n && n <= i16(255)) { u8(n) } else { u8(43) }
+=== p2287-12 from p2287-11
+@5 6
+|    let observed = calculate(i16(255));
+=== p2287-13 from p2287-5
+@0 2
+|fn calculate(n: i64) -> u64 {
+|    if (n >= i64(0)) { u64(n) } else { u64(99) }
+@5 6
+|    let observed = calculate(i64(-9223372036854775808));
+=== p2287-14 from p2287-5
+@0 2
+|fn calculate(n: usize) -> u16 {
+|    if (n <= usize(65535)) { u16(n + usize(1)) } else { u16(77) }
+@5 6
+|    let observed = calculate(usize(65535));
+=== p2287-15 from p2287-14
+@1 2
+|    if (n <= usize(65534)) { u16(n + usize(1)) } else { u16(77) }
+@5 6
+|    let observed = calculate(usize(65534));
+=== p2287-16 from p2287-5
+@0 2
+|fn calculate(n: i16) -> i8 {
+|    if (i16(-63) <= n && n <= i16(64)) { i8(n * i16(-2)) } else { i8(77) }
+@5 6
+|    let observed = calculate(i16(64));
+=== p2287-17 from p2287-16
+@1 2
+|    if (i16(-64) <= n && n <= i16(64)) { i8(n * i16(-2)) } else { i8(77) }
+@5 6
+|    let observed = calculate(i16(-64));
+=== p2287-18 from p2287-16
+@1 2
+|    if (i16(-128) <= n && n <= i16(127)) { i8(n - i16(1)) } else { i8(77) }
+@5 6
+|    let observed = calculate(i16(-128));
+=== p2287-19 from p2287-16
+@1 2
+|    if (i16(-127) <= n && n <= i16(127)) { i8(n - i16(1)) } else { i8(77) }
+@5 6
+|    let observed = calculate(i16(-127));
+=== p2287-20 from p2287-5
+@0 2
+|fn calculate(n: u16, keep: bool) -> i8 {
+|    if (n <= u16(127)) { i8(n) } else { i8(-42) }
+@5 6
+|    let observed = calculate(u16(127), u8(0) != u8(1));
+=== p2287-21 from p2287-20
+@5 6
+|    let observed = calculate(u16(128), u8(0) != u8(1));
+=== p2287-22 from p2287-15
+@1 2
+|    if (n <= usize(65535)) { let small = u16(n); small } else { u16(73) }
+@5 6
+|    let observed = calculate(usize(65536));
+=== p2287-23 from p2287-22
+@5 6
+|    let observed = calculate(usize(65535));
+=== p2287-24 from p2287-5
+@0 2
+|fn calculate(n: u64) -> i64 {
+|    if (n <= u64(9223372036854775807)) { i64(n) } else { i64(-1) }
+@5 6
+|    let observed = calculate(u64(9223372036854775807));
+=== p2287-25 from generated/p2287/12e0e1cbb8df.nl
+@0 2
+|fn calculate(n: usize, other: usize) -> u16 {
+|    if (n <= usize(65535)) { u16(other) } else { u16(0) }
+@5 6
+|    let observed = calculate(usize(1), usize(65536));
+=== p2287-26 from generated/p2287/a60322b573b2.nl
+@1 5
+|    let observed = loop (phase = u16(1)) {
+|        if (phase < u16(2)) {
+|            continue(phase + u16(1));
+=== p2287-27 from generated/p2287/2d108a65d779.nl
+@2 3
+|        if (phase < usize(4)) {
+|            continue(phase + usize(1));
+|        } else {
+@4 7
+=== p2287-28 from p1699/source/false-arm.nl
+@0 3
+|fn checked_count(n: i16) -> i8 {
+|    if (n < i16(-127)) {
+|        return i8(-42);
+@4 6
+|        unit
+|    };
+|    i8(n - i16(1))
+@9 13
+|    let observed = checked_count(i16(-128));
+=== p2287-29 from generated/p2287/a2dbe94c7fab.nl
+@2 3
+|        return u16(187);
+@4 7
+|        u16(n + usize(1))
+|    }
+=== p2287-30 from p2287-29
+@0 2
+|fn checked_count(n: u32) -> u16 {
+|    if (n > u32(65534)) {
+@4 6
+|        unit
+|    };
+|    u16(n + u32(1))
+@9 10
+|    let observed = checked_count(u32(65535));
+=== p2287-31 from p2287-27
+@1 4
+|    let observed = loop (phase = usize(1), wide = u16(9)) {
+|        if (phase != usize(0)) {
+|            continue(usize(0), wide);
+=== p2287-32 from generated/p2287/12e0e1cbb8df.nl
+@1 2
+|    if (divisor != i64(0) && divisor != i64(-1)) { n / divisor } else { i64(91) }
+@5 6
+|    let observed = calculate(i64(-9223372036854775808), i64(2));
+=== p2287-33 from p2287-29
+@1 2
+|    if (n > usize(21845)) {
+@4 6
+|        unit
+|    };
+|    u16(n * usize(3))
+@9 10
+|    let observed = checked_count(usize(21846));
+=== p2287-34 from generated/p2287/a2dbe94c7fab.nl
+@1 3
+|    if (usize(65534) < n) {
+|        return u16(187);
+@4 5
+|        unit
+=== p2287-35 from p2287-33
+@10 11
+|    let observed = checked_count(usize(21845));
+=== p2287-36 from p2287-34
+@1 2
+|    if (n > usize(65534)) {
+@10 11
+|    let observed = checked_count(usize(65534));
+=== p2287-37 from p2287-34
+@1 2
+|    if (n > usize(65534)) {
+=== p2287-38 from p2287-34
+@1 2
+|    if (n > usize(65535)) {
+=== p2287-39 from p2287-37
+@1 2
+|    if (usize(65534) >= n) {
+|        unit
+|    } else {
+@3 5
+=== p2287-40 from p2287-28
+@1 2
+|    if (n < i16(-127) || i16(128) < n) {
+@10 11
+|    let observed = checked_count(i16(-127));
+=== p2287-41 from p2287-28
+@1 2
+|    if (n < i16(-127) || i16(128) < n) {
+=== p2287-42 from generated/p2287/a60322b573b2.nl
+@1 2
+|    let observed = loop (phase = usize(1)) {
+@3 4
+|            let out = phase * usize(3);
+=== p2287-43 from p2287-42
+@1 1
+|    let octet = u8(2);
+@2 5
+|        if (phase <= usize(1)) {
+|            let wide = usize(octet);
+|            continue(phase + wide);
+=== p2287-44 from p2287-42
+@2 5
+|        if (phase <= usize(3)) {
+|            let copy = phase;
+|            let next = copy + usize(1);
+|            continue(next);
+=== p2287-45 from generated/p2287/a60322b573b2.nl
+@2 4
+|        if (phase != usize(0)) {
+|            let phase = other;
+|            let out = usize(18) / phase;
+=== p2287-46 from p2287-27
+@1 3
+|    let seed = usize(65534);
+|    assert(seed <= usize(65535));
+|    let observed = loop (phase = seed) {
+|        if (phase <= usize(65535)) {
+@5 6
+|            break usize(u16(phase));
+=== p2287-47 from p2287-5
+@0 3
+|struct Cell { live: usize, sibling: u8 }
+@5 6
+|    let cell = Cell{live: usize(42), sibling: u8(10)};
+|    let before = cell@live;
+|    assert(before <= usize(65535));
+|    loan_write(cell@live) { |slot| replace(slot, usize(65536)); unit };
+|    let observed = u16(before);
+=== p2287-48 from p2287-47
+@7 8
+|    let observed = u16(cell@live);
+=== p2287-49 from generated/p2287/6542de141d78.nl
+@1 2
+|    let observed = loop (phase = usize(6), spare = usize(0)) {
+@3 4
+|            let quotient = usize(24) / spare;
+|            quotient;
+|            continue(phase - usize(2), spare);
+=== p2287-50 from generated/p2287/2d108a65d779.nl
+@1 3
+|    let observed = loop (phase = usize(6)) {
+|        if (phase == usize(0)) {
+@5 7
+|            let copied = phase;
+|            let observed_q = usize(18) / copied;
+|            observed_q;
+|            continue(usize(0));
+=== p2287-51 from p2287-46
+@1 6
+|    let observed = loop (phase = usize(5)) {
+|        if (phase > usize(4)) {
+|            return unit;
+@7 8
+|            if (phase < usize(2)) {
+|                continue(phase + usize(1));
+|            } else {
+|                break phase;
+|            }
+=== p2287-52 from p2287-51
+@1 2
+|    let observed = loop (phase = usize(1)) {
+=== p2287-53 from p2287-49
+@3 4
+|            let phase = spare;
+|            let quotient = usize(24) / phase;
+@5 6
+|            continue(usize(0), spare);
+=== p2287-54 from p2287-42
+@1 2
+|    let outer = usize(9);
+|    let observed = loop (phase = usize(2)) {
+|        let captured = outer;
+@3 5
+|            let quotient = captured / phase;
+|            quotient;
+|            continue(phase - usize(1));
+@6 7
+|            break captured;
+=== p2287-55 from generated/p2287/1541602ab211.nl
+@3 4
+|    let observed = loop (phase = seed, spare = usize(9)) {
+@5 8
+|            let quotient = usize(18) / phase;
+|            quotient;
+|            continue(usize(0), spare);
+=== p2287-56 from p2287-45
+@0 0
+|fn mark(n: usize) -> usize { n }
+|
+@1 2
+|    let observed = loop (a = mark(usize(4)), b = mark(usize(9)), phase = mark(usize(1))) {
+@3 6
+|            continue(mark(b), mark(a), mark(usize(0)));
+@7 8
+|            if (b == usize(4)) { break a; } else { break usize(0); }
+=== p2287-57 from p2287-53
+@1 4
+|    let octet = u8(9);
+|    let observed = loop (phase = usize(3), keep = octet == u8(9), code = octet) {
+|        if (phase >= usize(1) && keep) {
+@6 7
+|            continue(phase - usize(1), keep, code);
+@8 9
+|            break usize(code);
+=== p2287-58 from p2287-53
+@1 4
+|    let observed = loop (phase = usize(4)) {
+|        if (phase != usize(0)) {
+|            assert(phase <= usize(4));
+|            let product = phase * usize(2);
+@5 5
+|            product;
+@6 7
+|            continue(phase - usize(1));
+=== p2287-59 from p2287-46
+@1 5
+|    let observed = loop (phase = usize(65533)) {
+|        if (phase <= usize(65534)) {
+|            let converted = u16(phase);
+|            converted;
+@7 8
+|            if (phase == usize(65535)) {
+|                break usize(u16(phase));
+|            } else {
+|                break usize(u16(21));
+|            }
+=== p2287-60 from p2287-58
+@1 6
+|    let observed = loop (phase = usize(8)) {
+|        if (usize(2) <= phase) {
+|            assert(phase <= usize(8));
+|            let copy = phase;
+|            let adjusted = copy - usize(2);
+|            let product = copy * usize(3);
+|            let quotient = usize(24) / copy;
+@8 9
+|            continue(adjusted);
+=== p2287-61 from p2287-52
+@1 4
+|    let observed = loop (phase = usize(6)) {
+|        if (phase >= usize(3)) {
+|            assert(phase <= usize(8));
+|            let quotient = usize(24) / phase;
+|            quotient;
+|            continue(phase - usize(2));
+@5 7
+|            if (phase >= usize(1)) {
+|                let quotient = usize(24) / phase;
+|                quotient;
+|                continue(phase - usize(1));
+=== p2287-62 from p2287-61
+@1 2
+|    let observed = loop (phase = usize(6), spare = usize(17)) {
+@6 7
+|            continue(phase - usize(2), spare);
+@11 12
+|                continue(phase - usize(1), spare);
+=== p2287-63 from p2287-62
+@1 2
+|    let observed = loop (phase = usize(6), spare0 = usize(0), spare1 = usize(1), spare2 = usize(2), spare3 = usize(3), spare4 = usize(4), spare5 = usize(5), spare6 = usize(6), spare7 = usize(7), spare8 = usize(8), spare9 = usize(9), spare10 = usize(10), spare11 = usize(11), spare12 = usize(12), spare13 = usize(13), spare14 = usize(14)) {
+@6 7
+|            continue(phase - usize(2), spare0, spare1, spare2, spare3, spare4, spare5, spare6, spare7, spare8, spare9, spare10, spare11, spare12, spare13, spare14);
+@11 12
+|                continue(phase - usize(1), spare0, spare1, spare2, spare3, spare4, spare5, spare6, spare7, spare8, spare9, spare10, spare11, spare12, spare13, spare14);
+=== p497-1 from nothing
+@0 1
+|fn main()->unit{replace(usize(3),u8(7));unit}
+=== p497-2 from nothing
+@0 1
+|fn echo()->u8{usize(3)} fn main()->unit{echo();unit}
+=== p497-3 from nothing
+@0 1
+|fn echo(x:u8)->u8{x} fn main()->unit{echo(usize(3));unit}
+=== p508-1 from p508/field_roots.nl
+@3 4
+|    let b=usize(3);
+=== p701-1 from nothing
+@0 0
+|OLD
+=== p701-2 from p701/internal_one.nl
+@6 7
+|    if (usize(2)<usize(1)){fan@peak}else{u8(7)}
+=== p713-1 from nothing
+@0 0
+|P713 prior complete output
+=== p722-1 from nothing
+@0 1
+|preserved-output
+=== p722-2 from nothing
+@0 1
+|prior-valid-artifact
+=== p728-1 from p728/explicit_unit_tail.nl
+@2 3
+|    let measured=usize(4);let threshold=usize(9);
+=== p728-2 from p728/extra_statement.nl
+@2 3
+|    let measured=usize(4);let threshold=usize(9);
+=== p728-3 from p728/extra_after.nl
+@2 3
+|    let measured=usize(4);let threshold=usize(9);
+=== p728-4 from p728/binding_wrapper.nl
+@2 3
+|    let measured=usize(4);let threshold=usize(9);
+=== p728-5 from p728/two_calls.nl
+@2 3
+|    let measured=usize(4);let threshold=usize(9);
+=== p728-6 from p728/nested_call.nl
+@3 4
+|    let measured=usize(4);let threshold=usize(9);
+=== p752-1 from nothing
+@0 0
+|previous correct C output
+=== p761-1 from nothing
+@0 0
+|previous output remains correct
+=== p866-1 from nothing
+@0 1
+|old correct C

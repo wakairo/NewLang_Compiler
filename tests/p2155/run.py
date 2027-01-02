@@ -16,49 +16,49 @@ invoke, emit, native, check_refusal = (
 annotated = runpy.run_path(str(tests / "p2032" / "observer.py"))["annotated"]
 
 CASES = {
-    "roundtrip": ("product 194 71\nproof 1\n", "71,194\n71,71,194,194\n"),
+    "roundtrip": ("product 194 71\nsealed 1\n", "71,194\n71,71,194,194\n"),
     "constructed-result": (
-        "product 173 61\nproduct 89 149\nproof 1\n",
+        "product 173 61\nproduct 89 149\nsealed 1\n",
         "61,61\n173,173\n149,149\n89,89\n89,149,173\n173,23,61,173\n",
     ),
     "local-replace": (
-        "change 1 71 203\nproof 1\n",
+        "change 1 71 203\nsealed 1\n",
         "change 1 71 203\n203,71,203,194,71\n203,71,194,203\n",
     ),
     "result-and-replace": (
-        "product 71 203\nchange 1 194 203\nproof 1\n",
+        "product 71 203\nchange 1 194 203\nsealed 1\n",
         "change 1 194 203\n203,71,194,71\n",
     ),
     "shadow-replace": (
-        "product 231 188\nchange 0 29 231\nproof 1\n",
+        "product 231 188\nchange 0 29 231\nsealed 1\n",
         "change 0 29 231\n231,188,29,188\n",
     ),
-    "plain-control": ("proof 1\n", "1,1,71,194\n2,3,1,71,71,194\n"),
+    "plain-control": ("sealed 1\n", "1,1,71,194\n2,3,1,71,71,194\n"),
     "forward-product-selected-old": (
         "product unknown ( 1 ) 77\nchange 0 4098 6501\n"
-        "product 4098 ( 1 ) 77\nproof 1\n",
+        "product 4098 ( 1 ) 77\nsealed 1\n",
         "change 0 4098 6501\n1,77,4098,1,4098\n",
     ),
     "forward-product-selected-limit": (
         "product unknown ( 0 ) 77\nchange 0 4098 6501\n"
-        "product 4098 ( 0 ) 77\nproof 1\n",
+        "product 4098 ( 0 ) 77\nsealed 1\n",
         "change 0 4098 6501\n0,77,9254,0,4098\n",
     ),
     "applied-call": (
-        "product ( 17 7729 )\nchange 1 4097 7729\nproof 1\n",
+        "product ( 17 7729 )\nchange 1 4097 7729\nsealed 1\n",
         "change 1 4097 7729\n7729,17,4097\n",
     ),
     "nested-replace": (
-        "product ( 7311 ) 23\nchange 0 ( 4019 ) ( 7311 )\nproof 1\n",
+        "product ( 7311 ) 23\nchange 0 ( 4019 ) ( 7311 )\nsealed 1\n",
         "change 0 4019 7311\n23,7311,4019\n",
     ),
     "descendant-replace": (
         "product ( ( 7311 ) 0 ) 23\n"
-        "change 0 ( ( 4019 ) 1 ) ( ( 7311 ) 0 )\nproof 1\n",
+        "change 0 ( ( 4019 ) 1 ) ( ( 7311 ) 0 )\nsealed 1\n",
         "change 0 4019 7311\n23,0,7311,4019\n",
     ),
-    "unit-member": ("product unit\nproof 1\n", "0\n"),
-    "byte-call": ("product 7 126\nproof 1\n", "126,126,126\n"),
+    "unit-member": ("product unit\nsealed 1\n", "0\n"),
+    "byte-call": ("product 7 126\nsealed 1\n", "126,126,126\n"),
 }
 
 # The callee returns the same pointer, and its target keeps its value.

@@ -1,3 +1,4 @@
+#include "../../src/h_origin_internal.h"
 #include "../support/node_checked.h"
 #include "semantic_internal.h"
 
@@ -123,7 +124,7 @@ static bool cleaned(const NLCheckedFragment *entry)
 {
     const NLSemanticContext *c = nl_checked_context(entry);
     CHECK(observed_changes > 0 && changes_with_other_original > 0);
-    CHECK(nl_checked_proof_class(entry) == NL_CHECKED_MACHINE_PROVED &&
+    CHECK(nl_h_custody_entry_sealed(entry) &&
           nl_fixed_validate(c) == NL_CHECK_OK);
     CHECK(last_root && last_child && last_child <= c->place_count &&
           c->places[last_child - 1].parent_aggregate == last_root);

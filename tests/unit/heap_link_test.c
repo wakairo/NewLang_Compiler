@@ -6,7 +6,7 @@ static bool evidence(const NLCheckedFragment *f)
 {
     const NLSemanticContext *c = nl_checked_context(f);
     NLPlaceId heap = 0, lexical = 0, child = 0;
-    NLValueId sibling = 0;
+    NLValueId sibling = 0, linked = 0;
     NLIncarnationId incarnation = 0, child_incarnation = 0;
     NLOccurrenceId occurrence = 0;
     size_t roots = 0, projections = 0, changes = 0, reads = 0, endings = 0;
@@ -106,6 +106,7 @@ static bool evidence(const NLCheckedFragment *f)
                 CHECK(p.payload_occurrence == 0 &&
                       p.post_payload_occurrence != 0);
                 occurrence = p.post_payload_occurrence;
+                linked = p.new_value;
             } else {
                 CHECK(changes == 2 && p.payload_occurrence == occurrence &&
                       p.post_payload_occurrence == 0);
@@ -121,12 +122,11 @@ static bool evidence(const NLCheckedFragment *f)
         }
         if (v->kind == NL_CHECKED_LINK_READ) {
             ++reads;
-            const NLSemanticValueView original =
-                                          c->values[v->field.old_value - 1],
+            const NLSemanticValueView original = c->values[linked - 1],
                                       copy = c->values[v->results[0].value - 1];
             CHECK(copy.variant == 2 &&
                   copy.sum_payload != original.sum_payload &&
-                  v->results[0].value != v->field.old_value);
+                  v->results[0].value != linked);
             const NLSemanticValueView old_ptr =
                                           c->values[original.sum_payload - 1],
                                       ptr = c->values[copy.sum_payload - 1];

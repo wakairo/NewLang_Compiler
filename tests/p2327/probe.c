@@ -250,10 +250,10 @@ int main(int argc, char **argv)
 {
     TestNode checked = {0};
     const bool places = argc == 3 && strcmp(argv[2], "places") == 0;
-    const bool ok =
-        (argc == 2 || places) && node_checked_load(argv[1], &checked) &&
-        nl_h_custody_entry_evidence(checked.entry) == NL_ENTRY_EVIDENCE_WORLD &&
-        (places ? observe_places(&checked) : observe(&checked));
+    const bool ok = (argc == 2 || places) &&
+                    node_checked_load(argv[1], &checked) &&
+                    nl_h_custody_entry_sealed(checked.entry) &&
+                    (places ? observe_places(&checked) : observe(&checked));
     node_checked_destroy(&checked);
     return ok ? 0 : 1;
 }

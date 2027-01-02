@@ -208,8 +208,7 @@ static bool observe(const TestNode *n)
 {
     const NLCheckedNodeId entry = nl_checked_root(n->entry);
     const NLCheckedFragment *caller = nl_checked_call_body(n->entry, entry);
-    CHECK(caller &&
-          nl_h_custody_entry_evidence(n->entry) == NL_ENTRY_EVIDENCE_WORLD);
+    CHECK(caller && nl_h_custody_entry_sealed(n->entry));
     const NLCheckedNodeId id =
         find_after(caller, NL_CHECKED_REGISTERED_CALL, 0);
     const NLCheckedNodeView *call = nl_checked_node_view(caller, id);

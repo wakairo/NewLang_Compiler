@@ -167,7 +167,7 @@ static bool fields(const char *path)
     NLPlaceId child = 0;
     NLIncarnationId child_inc = 0;
     NLOccurrenceId occurrence = 0;
-    NLValueId sibling = 0;
+    NLValueId sibling = 0, linked = 0;
     size_t root_refs = 0, projections = 0, changes = 0, reads = 0, ends = 0,
            releases = 0, option_arms = 0;
     for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(both); ++i) {
@@ -232,6 +232,7 @@ static bool fields(const char *path)
                 CHECK(p.post_payload_occurrence != 0 &&
                       p.payload_occurrence == 0);
                 occurrence = p.post_payload_occurrence;
+                linked = p.new_value;
                 CHECK(pointer(
                     c->values[c->values[p.new_value - 1].sum_payload - 1],
                     tail));
@@ -251,13 +252,12 @@ static bool fields(const char *path)
         }
         if (v->kind == NL_CHECKED_LINK_READ) {
             ++reads;
-            const NLSemanticValueView original =
-                                          c->values[v->field.old_value - 1],
+            const NLSemanticValueView original = c->values[linked - 1],
                                       copied =
                                           c->values[v->results[0].value - 1];
             CHECK(copied.variant == 2 &&
                   copied.sum_payload != original.sum_payload &&
-                  v->results[0].value != v->field.old_value &&
+                  v->results[0].value != linked &&
                   v->value_use == NL_VALUE_COPIED);
             CHECK(pointer(c->values[copied.sum_payload - 1], tail));
             CHECK(pointer(c->values[original.sum_payload - 1], tail));

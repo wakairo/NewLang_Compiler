@@ -139,27 +139,12 @@ void nl_checked_leave_joins(NLCheckedFragment *fragment, NLJoinRoom *room)
 void nl_checked_destroy(NLCheckedFragment *fragment)
 {
     if (fragment != NULL) {
-        if (fragment->destroy_if_fields != NULL)
-            fragment->destroy_if_fields(fragment);
-        if (fragment->destroy_linear_breaks != NULL)
-            fragment->destroy_linear_breaks(fragment);
-        if (fragment->destroy_copy_body != NULL)
-            fragment->destroy_copy_body(fragment);
         if (fragment->destroy_usize_additions != NULL)
             fragment->destroy_usize_additions(fragment);
-        if (fragment->destroy_node_joins != NULL)
-            fragment->destroy_node_joins(fragment);
         if (fragment->answer != NULL)
             *fragment->answer = NULL;
         if (fragment->destroy_field_changes != NULL)
             fragment->destroy_field_changes(fragment);
-        if (fragment->destroy_captured_closure != NULL)
-            fragment->destroy_captured_closure(fragment->captured_closure);
-        if (fragment->destroy_owner_entry != NULL)
-            fragment->destroy_owner_entry(fragment->owner_entry);
-        if (fragment->destroy_captured_post != NULL)
-            fragment->destroy_captured_post(fragment->captured_post);
-        nl_control_quantity_return_receipt_destroy(fragment);
         nl_control_exits_destroy(fragment->loop_returns);
         nl_control_exits_destroy(fragment->exits);
         nl_control_target_destroy(fragment->function_target);
@@ -185,14 +170,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         free(fragment->issued);
         free(fragment);
     }
-}
-
-const NLSemanticContext *nl_checked_owner_entry(const NLCheckedFragment *f,
-                                                NLCheckedNodeId call)
-{
-    return f != NULL && call != 0 && f->owner_entry_call == call
-               ? f->owner_entry
-               : NULL;
 }
 
 NLCheckedNodeId nl_checked_root(const NLCheckedFragment *fragment)
@@ -221,12 +198,6 @@ const NLSource *nl_checked_source(const NLCheckedFragment *fragment)
 const NLSemanticContext *nl_checked_context(const NLCheckedFragment *fragment)
 {
     return fragment == NULL ? NULL : fragment->context;
-}
-
-const NLSemanticContext *nl_checked_captured_post(const NLCheckedFragment *f,
-                                                  NLCheckedNodeId match)
-{
-    return f != NULL && f->captured_match == match ? f->captured_post : NULL;
 }
 
 const NLCheckedFragment *nl_checked_match_arm(const NLCheckedFragment *f,

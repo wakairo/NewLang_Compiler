@@ -244,7 +244,7 @@ WRONG = {
         MEET + "fn over(w: ref<write,u8>, r: ref<read,u8>) -> u8 { put(w, r) }\n"
         f"fn low(w: ref<write,u8>, p: ptr<L>, {STABLE}) -> u8 {{ {R} over(w, r@k) }}\n",
         P + lent(WRITE + "store(w@k, u8(1)); low(w@k, p, s)"))),
-    "payload": ("ALLOCATED-CLOSED-WORLD-PRECISION", program("", each(
+    "payload": ("SUM-BORROWED-MATCH-PROFILE", program("", each(
         "let w = ref_from_ptr(write, a, s); match r@next { None => { unit }, Some(v) => { "
         f"store(w@next, {NONE}); let z = read(v); unit }}, }};"))),
 }

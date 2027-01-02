@@ -34,8 +34,7 @@ static bool observe(const char *path)
     TestNode loaded = {0};
     CHECK(node_checked_load(path, &loaded));
     const NLCheckedNodeId root = nl_checked_root(loaded.entry);
-    CHECK(nl_h_custody_result_world_present(loaded.entry, root) &&
-          nl_h_custody_result_valid(loaded.entry, root));
+    CHECK(nl_h_custody_entry_sealed(loaded.entry));
     const NLCheckedFragment *body = nl_checked_call_body(loaded.entry, root);
     const NLSemanticContext *c = nl_checked_context(body);
     const NLCheckedNodeView *block =

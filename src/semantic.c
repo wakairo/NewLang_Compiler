@@ -147,7 +147,6 @@ NLCheckStatus nl_sem_extend_types(NLSemanticContext *copy,
             .nominal_family = source->types[i].nominal_family,
             .nominal_argument = source->types[i].nominal_argument,
             .incomplete = source->types[i].incomplete,
-            .recursive_header = source->types[i].recursive_header,
             .linked = source->types[i].linked,
             .foreign = source->types[i].foreign,
             .ordinary_result = source->types[i].ordinary_result,
@@ -216,9 +215,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         .unreached_return = source->unreached_return,
         .external_arguments = source->external_arguments,
         .premises_given = source->premises_given,
-        .ordinary_only = source->ordinary_only,
         .with_bodies = source->with_bodies,
-        .specialized = source->specialized,
         .unentered = source->unentered,
         .promises = source->promises,
         .definition_trace = source->definition_trace,
@@ -759,8 +756,7 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
     /* Only direct ptr<H> participates before H completion. */
     if (!nl_recursive_value_type(c, target) &&
         !(kind == NL_TYPE_PTR && c->types[target - 1].incomplete &&
-          (c->types[target - 1].recursive_header ||
-           c->types[target - 1].linked)))
+          c->types[target - 1].linked))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     for (size_t i = 0; i < c->type_count; ++i) {
         const NLSemanticTypeView view = c->types[i].view;
@@ -1412,13 +1408,8 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
     }
     if (!nl_recursive_value_type(c, result))
         return NL_CHECK_SEMANTIC_ERROR;
-    const bool relay =
-        body && nl_transport_relay_signature(c, parameters, count, result);
-    const bool choice =
-        body && nl_owner_choice_signature(c, parameters, count, result);
     if ((c->types[result - 1].view.field_count != 0 ||
          c->types[result - 1].view.kind == NL_TYPE_ARRAY) &&
-        !relay && !choice &&
         (!body || (!nl_ordinary_copy_product_type(c, result) &&
                    !nl_owner_product_type(c, result) &&
                    !nl_fixed_array_type(c, result)))) {

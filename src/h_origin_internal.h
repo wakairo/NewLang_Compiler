@@ -7,8 +7,7 @@
  * child attachments borrow it. Pending edges do not own their endpoints. */
 typedef enum {
     NL_CUSTODY_ARM,
-    NL_CUSTODY_BODY,
-    NL_CUSTODY_OWNER_ALTERNATE
+    NL_CUSTODY_BODY
 } NLCustodyRole;
 NLCheckStatus nl_h_custody_attach(NLCheckedFragment *parent,
                                   NLCheckedFragment *child);
@@ -26,46 +25,26 @@ typedef struct {
 NLHCustodyMark nl_h_custody_mark(const NLCheckedFragment *parent);
 void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
                           const NLHCustodyMark *);
-/* Two CHECK replays of one issued allocation success. The alternate owns a
- * distinct world and borrows the already issued original grants. */
-const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);
 /* A checked owner IF already validated the chosen arm through its
  * caller-specific replay. Do not also collect its original branch exits. */
 NLCheckStatus nl_h_owner_note_replay(NLCheckedFragment *, NLCheckedNodeId,
                                      size_t arm, NLCheckedNodeId body);
 bool nl_h_owner_has_replay(const NLCheckedFragment *, NLCheckedNodeId);
-/* CHECK-only result lineage. Seal records the actual call plus its complete
- * owned callee subtree before publication. Validation authenticates those
- * issued bytes; it never mints a value, owner, or source permission. A ptr IF
- * or normal Bool control supplies its genuine commit-pending candidate to
- * freeze the same receipt's semantic storage; NULL retains the existing
- * node-only seal. */
-NLCheckStatus nl_h_custody_seal_result(NLCheckedFragment *parent,
-                                       NLCheckedFragment *child,
-                                       NLCheckedNodeId call,
+/* Seals the call that the whole input is, if it is one and a body was walked
+ * for it: the call, every node below it and the world that is published with
+ * them. Validation compares them later; it never mints a value, owner, or
+ * source permission. */
+NLCheckStatus nl_h_custody_seal_result(NLCheckedFragment *root,
                                        const NLSemanticContext *result_world);
 /* CHECK appends the second actual after both evaluations. Complete that one
- * link in the original first actual and its existing node-only result seal. */
+ * link in the original first actual, before anything is sealed. */
 NLCheckStatus nl_h_custody_link_usize_actual(NLCheckedFragment *,
                                              NLCheckedNodeId enclosing_call,
                                              NLCheckedNodeId first,
                                              NLCheckedNodeId second);
-bool nl_h_custody_result_valid(const NLCheckedFragment *parent,
-                               NLCheckedNodeId call);
-/* Coverage observation of this same canonical receipt, not validation or a
- * truth/owner grant. Consumers needing world bytes require this AND the
- * existing result validator; a legacy node-only receipt is insufficient. */
-bool nl_h_custody_result_world_present(const NLCheckedFragment *parent,
-                                       NLCheckedNodeId call);
-typedef enum {
-    NL_ENTRY_EVIDENCE_INVALID,
-    NL_ENTRY_EVIDENCE_UNSEALED,
-    NL_ENTRY_EVIDENCE_NODES,
-    NL_ENTRY_EVIDENCE_WORLD
-} NLEntryEvidence;
-/* An absent optional CLI entry seal is distinct from a damaged issued seal.
- * This authenticates the actual published entry before backend selection. */
-NLEntryEvidence nl_h_custody_entry_evidence(const NLCheckedFragment *);
+/* The published entry still carries the seal that CHECK issued for its body.
+ * This authenticates the actual entry before C is made from it. */
+bool nl_h_custody_entry_sealed(const NLCheckedFragment *);
 /* Historical observation only. The actual parent and recorded call select a
  * live COMMITTED BODY; current world/view integrity is not authenticated. */
 const NLCheckedFragment *nl_h_custody_observe_body(const NLCheckedFragment *,
@@ -85,22 +64,6 @@ void nl_h_custody_release(const NLCheckedFragment *root);
  * Published validation always follows the canonical recorded world. */
 bool nl_h_custody_validate_candidate(const NLCheckedFragment *root,
                                      const NLSemanticContext *candidate);
-/* Recognize the canonical BODY and its attached CHECK state before reserve.
- * The arithmetic caller still authenticates the registered source event. */
-bool nl_h_custody_is_body(const NLCheckedFragment *);
-/* Resolve the existing BODY edge. CHECK may inspect its pending reservation.
- * Published consumers read the original world through the existing seals. */
-const NLCheckedFragment *
-nl_h_custody_body_caller(const NLCheckedFragment *,
-                         const NLSemanticContext *working,
-                         NLCheckedNodeId *call);
-/* Locate the owning registered BODY invocation of a canonical normal IF arm.
- * The CHECK planner supplies its exact parent while the graph is unpublished.
- * Callers verify the registered source, IF and exact syntax event separately.
- */
-const NLCheckedFragment *
-nl_h_custody_if_body(const NLCheckedFragment *arm,
-                     const NLCheckedFragment *if_parent, size_t *function);
 /* Verify a borrowed result and post-state together in their canonical arm. */
 bool nl_h_custody_normal_if_edge(const NLCheckedFragment *, NLCheckedNodeId,
                                  size_t, const NLCheckedFragment *,
@@ -146,7 +109,6 @@ void nl_h_origin_finish_site(NLCheckedFragment *, NLCheckedNodeId);
 void nl_h_origin_take_body(NLCheckedFragment *, NLCheckedFragment *,
                            NLCheckedNodeId, size_t);
 void nl_h_origin_close(NLCheckedFragment *);
-bool nl_h_origin_validate(const NLCheckedFragment *);
 /* Authenticate a particular allocation MATCH and its two owned arms. */
 bool nl_h_origin_copy_arms(const NLCheckedFragment *entry,
                            const NLCheckedFragment *parent, NLCheckedNodeId,
@@ -155,9 +117,6 @@ bool nl_h_origin_copy_sites(const NLCheckedFragment *entry);
 const NLCheckedFragment *nl_h_origin_copy_parent(const NLCheckedFragment *arm,
                                                  NLCheckedNodeId *site,
                                                  size_t *index);
-bool nl_h_origin_edge(const NLCheckedFragment *root,
-                      const NLCheckedFragment *parent, NLCheckedNodeId match,
-                      size_t ordinal, const NLCheckedFragment *child);
 /* Canonical custody is independent of exchangeable graph-view entries. */
 void nl_h_origin_release_fragment(NLCheckedFragment *);
 #endif

@@ -1,3 +1,4 @@
+#include "../../src/h_origin_internal.h"
 #include "../support/node_checked.h"
 
 static bool print_package(const NLSemanticContext *c, NLTypeId type,
@@ -114,7 +115,7 @@ int main(int argc, char **argv)
                     observe(n.entry, &record_type) &&
                     opaque_stays_refused(n.context, record_type);
     if (ok)
-        printf("proof %d\n", nl_checked_proof_class(n.entry));
+        printf("sealed %d\n", nl_h_custody_entry_sealed(n.entry));
     node_checked_destroy(&n);
     return ok ? 0 : 1;
 }

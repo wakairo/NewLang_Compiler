@@ -158,7 +158,6 @@ struct NLSummaries {
     EffectLog log;
     bool collecting;     /* no call is compared yet */
     bool unreached;      /* in an arm that no execution enters */
-    bool specialized;    /* a loop took its own route */
     bool telling;        /* a call goes by the summary, if there is one */
     SummaryDraft *draft; /* of the definition that is checked, or NULL */
     FunctionSummary *functions;

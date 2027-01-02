@@ -34,19 +34,16 @@ def require(condition, message):
 
 
 def main():
-    (compiler, cc, repo, sanitizer, scalar_probe, pair_probe,
-     node_probe, five_probe) = sys.argv[1:]
+    compiler, cc, repo, sanitizer = sys.argv[1:]
     repo = Path(repo)
     directory = repo / 'tests/p584'
     cases = [
-        ('bounds', compiler, directory / 'bounds.nl', [scalar_probe]),
-        ('pair', compiler, repo / 'tests/p521/combined_true.nl', [pair_probe]),
-        ('array1', compiler, repo / 'tests/p534/original.nl', []),
-        ('array2', compiler, repo / 'tests/p541/two_roots.nl', []),
-        ('node', compiler, repo / 'tests/p471/asymmetric.nl',
-         [node_probe, 'evidence']),
-        ('five', compiler, repo / 'tests/fixtures/five_root_three_field.nl',
-         [five_probe]),
+        ('bounds', compiler, directory / 'bounds.nl'),
+        ('pair', compiler, repo / 'tests/p521/combined_true.nl'),
+        ('array1', compiler, repo / 'tests/p534/original.nl'),
+        ('array2', compiler, repo / 'tests/p541/two_roots.nl'),
+        ('node', compiler, repo / 'tests/p471/asymmetric.nl'),
+        ('five', compiler, repo / 'tests/fixtures/five_root_three_field.nl'),
     ]
     synthetic = {
         'char16_only': ('#undef CHAR_BIT\n#define CHAR_BIT 16\n',
@@ -68,7 +65,7 @@ def main():
                                          '-fno-sanitize-recover=all']
     with tempfile.TemporaryDirectory(prefix='p584-target-') as tmp:
         root = Path(tmp)
-        for name, driver, source, probe in cases:
+        for name, driver, source in cases:
             check = run([driver, '--check', str(source)])
             emitted = run([driver, str(source)])
             require(check.returncode == emitted.returncode == 0 and
@@ -76,14 +73,8 @@ def main():
                     f'{name}: source/check/C17 failed: {check} {emitted}')
             text = emitted.stdout
             require(text.count(GUARD) == 1, f'{name}: lost target guard')
-            if probe:
-                owned = run([*probe, str(source)])
-                require(owned.returncode == 0 and owned.stdout and not owned.stderr,
-                        f'{name}: source-issued public observation failed: {owned}')
             path = root / f'{name}.c'
             path.write_text(text)
-            # Five-root runtime also requires the existing host allocation
-            # adapter; its full native test remains five_root_native.integration.
             for opt in ['-O0', '-O2']:
                 output = root / f'{name}{opt}'
                 link = ['-c'] if name == 'five' else []
@@ -124,8 +115,7 @@ def main():
                 require(bad.returncode != 0 and diagnostic in bad.stderr and
                         not output.exists(), f'{name}/{label}: not fail-closed: {bad}')
                 refused.append(label)
-            print(json.dumps({'case': name, 'check': 0, 'public_owned': 'PASS',
-                              'c17_sha256': hashlib.sha256(text.encode()).hexdigest(),
+            print(json.dumps({'case': name, 'check': 0, 'c17_sha256': hashlib.sha256(text.encode()).hexdigest(),
                               'strict_C17': ['O0', 'O2'],
                               'native': 'existing adapter test' if name == 'five'
                               else ['O0', 'O2'], 'synthetic_refused': refused}))

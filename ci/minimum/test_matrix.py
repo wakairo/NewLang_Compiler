@@ -41,8 +41,7 @@ class Candidate(unittest.TestCase):
             fixed = selection.fixed(tests, cfg)
             tests.update({name: (["probe"], {}) for name in fixed})
             if cfg == "GCC":
-                self.assertTrue({"p1643_receipt-failures.unit", "parser_limits.unit",
-                                 "p1654_custody_rollback.unit", "p1984_callee_field_copy.integration",
+                self.assertTrue({"parser_limits.unit", *matrix.KEPT,
                                  "p2029_post_write_octet.integration"} <= fixed)
             with patch.dict(os.environ, NEWLANG_TEST_PREFIXES='["p1"]'), patch.object(
                     selection, "measured", return_value=times | dict.fromkeys(fixed, 2)) as measured:

@@ -430,7 +430,7 @@ int main(int argc, char **argv)
     Observation observation = {0};
     Frame entry = {.fragment = node.entry, .executing = !names_only};
     const bool valid =
-        nl_h_custody_entry_evidence(node.entry) == NL_ENTRY_EVIDENCE_WORLD &&
+        nl_h_custody_entry_sealed(node.entry) &&
         observe_node(&observation, &entry, nl_checked_root(node.entry));
     node_checked_destroy(&node);
     return valid ? 0 : 1;

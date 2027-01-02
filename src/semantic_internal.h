@@ -1,12 +1,9 @@
 #ifndef NEWLANG_SEMANTIC_INTERNAL_H
 #define NEWLANG_SEMANTIC_INTERNAL_H
 
-#include "captured_trace_internal.h"
 #include "control.h"
 #include "frozen_copy_internal.h"
-#include "newlang/captured_closure.h"
 #include "newlang/checked.h"
-#include "newlang/node_join.h"
 #include "newlang/raw_storage.h"
 #include "ordinary_name.h"
 
@@ -143,7 +140,7 @@ typedef struct {
     char *name;
     const NLNominalFamily *nominal_family; /* borrowed from owning context */
     NLTypeId nominal_argument;
-    bool incomplete, recursive_header, ordinary_result;
+    bool incomplete, ordinary_result;
     /* An ordinary product that a link names before its members complete. */
     bool linked;
     /* A type of C. Its one member only gives refs to it the form of refs to an
@@ -187,7 +184,6 @@ typedef struct NLFunctionBody {
     char *parameter_names[NL_SEMANTIC_MAX_PARAMETERS];
     size_t count;
     char *foreign; /* its name in C, or NULL (section 31.2) */
-    NLTypedOwnerDefinition owner_definition;
     uint64_t
         custody_cases; /* independently checked variants of the owning formal */
 } NLFunctionBody;      /* immutable plan; only ownership count is mutable */
@@ -198,7 +194,7 @@ typedef struct {
     NLTypeId *parameters;
     size_t count;
     NLTypeId result;
-    bool caller_effects, hidden_dependencies, owner_receiver;
+    bool caller_effects, hidden_dependencies;
     NLFunctionBody *body; /* owned retained plan, NULL for signature-only */
     /* For a function that a chain of calls can enter again: what a call does
      * as far as the signature tells, and the first function of its cycle. */
@@ -269,12 +265,8 @@ struct NLSemanticContext {
     /* The definition has shown what its calls need under its own premises. Here
      * it is only walked for its C. */
     bool premises_given;
-    /* Every loop is an ordinary one, and every entry keeps its world for the
-     * ordinary emitter. No specialized route takes a part of the unit. */
-    bool ordinary_only;
     /* No call of a definition goes by a summary (#2596). */
     bool with_bodies;
-    bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
     NLUnenteredArms *unentered; /* borrowed, or NULL */
     NLPromises *promises;       /* borrowed, or NULL */
     FILE *definition_trace;     /* borrowed, or NULL */
@@ -313,31 +305,6 @@ typedef struct {
      * this is not a seal for arbitrary writable/caller-supplied parents. */
     const NLSemanticContext *context_origin;
 } NLCheckedArm;
-typedef struct NLCapturedClosure {
-    NLCapturedClosureView view;
-    NLSemanticContext *ancestor_owned, *closed_owned;
-    const NLSemanticContext *parent_world;
-    struct {
-        NLSemanticContext *entry; /* owned pre-grant fork snapshot */
-        const NLSemanticContext *entry_origin; /* nominal owned fork anchor */
-        const NLCheckedFragment *arm;          /* borrowed owning subtree */
-        const NLSemanticContext *world;        /* exact owned arm identity */
-    } branches[2];
-} NLCapturedClosure;
-typedef struct {
-    NLCheckedNodeId node;
-    const NLSemanticContext *world;
-    NLSemanticContext *before, *after; /* owned point-in-time worlds */
-    const NLSemanticContext *before_origin, *after_origin;
-} NLCapturedChange;
-typedef struct NLNodeJoinProof {
-    NLNodeJoinView view;
-    NLSemanticContext *entry_owned, *post_owned, *arm_entry[2];
-    const NLSemanticContext *arm_origin[2];
-    const NLCheckedFragment *parent;
-    bool complete;
-    struct NLNodeJoinProof *next;
-} NLNodeJoinProof;
 NLCheckStatus nl_fixed_array_registry(NLSemanticContext *, NLTypeId, size_t,
                                       NLTypeId *);
 NLCheckStatus nl_unknown_array_registry(NLSemanticContext *, NLTypeId,
@@ -363,12 +330,6 @@ typedef struct NLJoinRoom {
 struct NLCheckedFragment {
     NLJoinRoom *join_rooms; /* owned, for the joins under way */
     struct NLHOriginOwner *h_origin;
-    struct NLIfFieldProof *if_fields;
-    void (*destroy_if_fields)(NLCheckedFragment *);
-    struct NLLinearBreakProof *linear_breaks;
-    void (*destroy_linear_breaks)(NLCheckedFragment *);
-    struct NLCopyBodyProof *copy_body;
-    void (*destroy_copy_body)(NLCheckedFragment *);
     struct NLUsizeAdditionProof *usize_additions;
     void (*destroy_usize_additions)(NLCheckedFragment *);
     /* Borrowed finite IF fork lineage. Never authority, ownership, or a
@@ -384,24 +345,12 @@ struct NLCheckedFragment {
     size_t result_match_variant;
     /* The same lineage for an arm of a Copy grant. Its site and arm index are
      * authenticated by the origin record. */
-    const struct NLCheckedFragment *grant_parent;
-    const NLNodeJoinProof *node_join_parent; /* finite fork lineage only */
-    NLNodeJoinProof *node_joins; /* owned finite source-issued checkpoints */
-    void (*destroy_node_joins)(NLCheckedFragment *);
-    NLCapturedChange *field_changes[NL_CAPTURED_CHANGE_CAPACITY];
-    size_t field_change_count;
-    void (*destroy_field_changes)(NLCheckedFragment *);
-    struct NLCapturedReads *captured_reads; /* owned temporal read events */
-    NLCapturedClosure *captured_closure;
-    void (*destroy_captured_closure)(NLCapturedClosure *);
-    NLSemanticContext *owner_entry; /* exact pre-callee actual world snapshot */
-    NLCheckedNodeId owner_entry_call;
-    void (*destroy_owner_entry)(NLSemanticContext *);
+    const struct NLCheckedFragment
+        *grant_parent; /* owned finite source-issued checkpoints */
+    void (*destroy_field_changes)(
+        NLCheckedFragment *); /* owned temporal read events */
     /* Nested allocation proof target; owned ancestor-only closed snapshot,
      * independent of either hypothetical arm and later lexical cleanup. */
-    NLSemanticContext *captured_post;
-    NLCheckedNodeId captured_match;
-    void (*destroy_captured_post)(NLSemanticContext *);
     NLControlExits *loop_returns; /* owned early loop Return evidence */
     NLControlExits *exits;        /* owned complete finite control evidence */
     NLControlTarget *function_target; /* owned boundary identity, if any */
@@ -413,9 +362,8 @@ struct NLCheckedFragment {
     NLSymbolId scalar_loop_parameter;
     struct NLLoopRelations *loop_relations; /* owned, for an ordinary loop */
     /* Owned, for a function. What was not found of its result. */
-    struct NLLoopRelations *result_relations;
-    NLQuantityReturnReceipt
-        *quantity_return_receipt; /* owned private CHECK issuance record */
+    struct NLLoopRelations
+        *result_relations; /* owned private CHECK issuance record */
     const NLSource *source;
     const NLSemanticContext *context;
     NLCheckedNodeView *nodes;
@@ -458,43 +406,12 @@ struct NLCheckedFragment {
     void (*release_body)(NLFunctionBody *);
 };
 
-NLCheckStatus nl_node_join_prepare(NLCheckedFragment *, NLCheckedNodeId,
-                                   const NLSemanticContext *, NLValueId);
-NLCheckStatus nl_node_join_fork(NLCheckedFragment *, NLCheckedNodeId, size_t,
-                                NLCheckedFragment *);
-NLCheckStatus nl_node_join_finish(NLCheckedFragment *, NLCheckedNodeId,
-                                  NLPlaceId, const NLSemanticContext *);
-void nl_node_join_destroy(NLCheckedFragment *);
-/* Shared exact arm-frame kernel; no issuer state or post commitment. */
-NLCheckStatus nl_node_join_arm_check(const NLSemanticContext *,
-                                     const NLCheckedFragment *, NLValueId,
-                                     NLPlaceId *);
-
-NLCheckStatus nl_captured_change_begin(NLCheckedFragment *, NLCheckedNodeId,
-                                       const NLSemanticContext *);
-NLCheckStatus nl_captured_change_end(NLCheckedFragment *,
-                                     const NLSemanticContext *);
-NLCheckStatus nl_captured_read_begin(NLCheckedFragment *, NLCheckedKind,
-                                     const NLSemanticContext *);
-NLCheckStatus nl_captured_read_end(NLCheckedFragment *, NLCheckedNodeId,
-                                   const NLSemanticContext *);
 bool nl_node_unit_arm_frame(const NLSemanticContext *,
                             const NLSemanticContext *, NLValueId,
                             const NLCheckedNodeView *);
 bool nl_scalar_copy_arm_frame(const NLSemanticContext *,
                               const NLSemanticContext *, NLValueId,
                               const NLCheckedNodeView *);
-NLCheckStatus nl_captured_closure_create(const NLSemanticContext *,
-                                         NLCapturedClosure **);
-void nl_captured_closure_destroy(NLCapturedClosure *);
-NLCheckStatus nl_captured_closure_finish(NLCheckedFragment *, NLCheckedNodeId);
-/* Explicitly isolated checker-integration entry. No CLI/source admission
- * flag, host seed or allocation grant. Parses/checks the supplied real unit
- * through the same body/primitive transactions; result owns its context. */
-NLCheckStatus nl_captured_closure_probe(const NLSyntaxTree *,
-                                        NLCheckedFragment **,
-                                        NLCheckDiagnostic *);
-
 /* All ref consumers either iterate this may-set or explicitly reject it.
  * A concrete fact remains the P3 representation when reference_count == 0. */
 static inline size_t nl_sem_ref_count(NLSemanticValueView v)
@@ -532,16 +449,6 @@ NLCheckStatus nl_body_create_span(const NLSource *, NLSourceSpan,
                                   NLFunctionBody **);
 NLCheckStatus nl_body_retain(NLFunctionBody *);
 void nl_body_release(NLFunctionBody *);
-bool nl_owner_signature(const NLSemanticContext *, const NLTypeId *, size_t,
-                        NLTypeId);
-/* Independent symbolic checking: read-only registry, no concrete value/place
- * operations, no assumption that the three symbolic parameters correlate. */
-NLCheckStatus nl_owner_definition(const NLSemanticContext *, NLFunctionBody *,
-                                  NLTypeId, NLTypedOwnerDefinition *,
-                                  NLCheckDiagnostic *);
-NLCheckStatus nl_owner_relations(const NLSemanticContext *, const NLValueId *,
-                                 const NLTypedOwnerDefinition *, NLSourceSpan,
-                                 NLCheckDiagnostic *);
 NLCheckStatus nl_owner_package_relations(const NLSemanticContext *,
                                          const NLValueId *, NLTypeId,
                                          NLValueId aggregate, NLSourceSpan,
@@ -607,7 +514,6 @@ bool nl_nominal_instance(const NLSemanticContext *, NLTypeId);
 bool nl_nominal_layout(const NLSemanticContext *, const NLTypeId *, size_t,
                        NLNominalLayout *);
 bool nl_fixed_type(const NLSemanticContext *, NLTypeId);
-bool nl_recursive_local_type(const NLSemanticContext *, NLTypeId);
 /* Read-only write-admission predicate, not a mint/seed operation. Caller still
  * checks explicit domain stability, dependencies and scope/conflicts. */
 NLCheckStatus nl_allocated_write_access(const NLSemanticContext *, NLValueId);
@@ -615,17 +521,10 @@ NLCheckStatus nl_allocated_write_access(const NLSemanticContext *, NLValueId);
  * Strings/arrays are borrowed for the call; successful types own copies. */
 NLCheckStatus nl_sem_nominal(NLSemanticContext *, const char *, bool, bool,
                              NLTypeId *);
-NLCheckStatus nl_recursive_header(NLSemanticContext *, const char *,
-                                  NLTypeId *);
 NLCheckStatus nl_recursive_option(NLSemanticContext *, NLTypeId, NLTypeId *);
-NLCheckStatus nl_recursive_complete(NLSemanticContext *, NLTypeId,
-                                    const NLAggregateField *, size_t);
 NLCheckStatus nl_recursive_validate(const NLSemanticContext *);
 bool nl_recursive_value_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_fixed_attach(NLSemanticContext *, NLPlaceId);
-/* Coarse content top for the Copy local-Node Option only. No payload or
- * dereference facts; dependency freedom is proved separately by the join. */
-bool nl_sum_unknown_node_option(const NLSemanticContext *, NLSemanticValueView);
 void nl_fixed_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_fixed_validate(const NLSemanticContext *);
 NLCheckStatus nl_sem_validate(const NLSemanticContext *);
@@ -774,17 +673,6 @@ NLCheckStatus nl_sem_check_function_block(NLSemanticContext *,
  * failure. */
 bool nl_allocated_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_allocated_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
-NLTypeId nl_transport_target(const NLSemanticContext *, NLTypeId);
-bool nl_transport_relay_signature(const NLSemanticContext *, const NLTypeId *,
-                                  size_t, NLTypeId);
-bool nl_owner_choice_signature(const NLSemanticContext *, const NLTypeId *,
-                               size_t, NLTypeId);
-/* Derive a CLOSED prefix from the incoming single live allocated H only.
- * This is a comparison target, never source cleanup or an arm import.
- * Success owns *out; failure leaves output/certificate untouched. */
-NLCheckStatus nl_allocated_closed_prefix(const NLSemanticContext *,
-                                         NLSemanticContext **,
-                                         NLCheckedNodeView *);
 bool nl_packet_same_entry(const NLSemanticContext *, const NLSemanticContext *);
 /* Reuse the existing exact package comparison without changing its callers. */
 bool nl_node_value_same(NLSemanticValueView, NLSemanticValueView);

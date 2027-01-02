@@ -15,19 +15,7 @@ bool nl_allocated_copy_type(const NLSemanticContext *c, NLTypeId type)
 
 bool nl_allocated_type(const NLSemanticContext *c, NLTypeId type)
 {
-    return nl_allocated_copy_type(c, type) || nl_recursive_local_type(c, type);
-}
-
-bool nl_allocated_copy_body(const NLCheckedFragment *body,
-                            const NLSemanticContext *c)
-{
-    for (size_t i = 0; i < body->count; ++i) {
-        const NLCheckedNodeView *node = &body->nodes[i];
-        if (node->kind == NL_CHECKED_TRY_ALLOCATE_ONE)
-            return node->allocation_trial &&
-                   nl_allocated_copy_type(c, node->allocation_target);
-    }
-    return false;
+    return nl_allocated_copy_type(c, type);
 }
 
 NLCheckStatus nl_allocated_write_access(const NLSemanticContext *c,
@@ -88,21 +76,19 @@ NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *c, NLTypeId h)
     NLSemanticTypeView view;
     if (!nl_semantic_type_view(c, h, &view))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
-    if (!nl_recursive_local_type(c, h)) {
-        /* These core scalars get the same target layout used in ordinary
-         * product members. Publish it in this private world for slot checks. */
-        if (view.kind == NL_TYPE_USIZE || view.kind == NL_TYPE_BOOL ||
-            view.kind == NL_TYPE_UNIT) {
-            NLNominalLayout layout;
-            if (!nl_nominal_layout(c, &h, 1, &layout))
-                return NL_CHECK_SEMANTIC_UNSUPPORTED;
-            c->types[h - 1].view.layout_known = true;
-            c->types[h - 1].view.size = layout.size;
-            c->types[h - 1].view.alignment = layout.alignment;
-        }
-        return nl_allocated_copy_type(c, h) ? NL_CHECK_OK
-                                            : NL_CHECK_SEMANTIC_UNSUPPORTED;
+    /* These core scalars get the same target layout used in ordinary
+     * product members. Publish it in this private world for slot checks. */
+    if (view.kind == NL_TYPE_USIZE || view.kind == NL_TYPE_BOOL ||
+        view.kind == NL_TYPE_UNIT) {
+        NLNominalLayout layout;
+        if (!nl_nominal_layout(c, &h, 1, &layout))
+            return NL_CHECK_SEMANTIC_UNSUPPORTED;
+        c->types[h - 1].view.layout_known = true;
+        c->types[h - 1].view.size = layout.size;
+        c->types[h - 1].view.alignment = layout.alignment;
     }
+    return nl_allocated_copy_type(c, h) ? NL_CHECK_OK
+                                        : NL_CHECK_SEMANTIC_UNSUPPORTED;
 #if defined(__linux__) && defined(__x86_64__)
     const size_t size = c->types[h - 1].view.field_count == 4 ? 56 : 24;
     if (c->types[h - 1].view.layout_known &&
@@ -162,50 +148,6 @@ NLCheckStatus nl_allocated_registry(NLSemanticContext *c, NLTypeId h,
         *option = sum;
     return s;
 }
-/* Resolve the already registered concrete carrier. This is a source
- * selection and layout query; eligibility never creates an original. */
-NLTypeId nl_transport_target(const NLSemanticContext *c, NLTypeId type)
-{
-    if (!type || type > c->type_count)
-        return 0;
-    const NLTypeEntry *entry = &c->types[type - 1];
-    const NLTypeId target = entry->one_backing_target;
-    return target && nl_recursive_local_type(c, target) &&
-                   c->types[target - 1].view.field_count == 2
-               ? target
-               : 0;
-}
-
-bool nl_transport_relay_signature(const NLSemanticContext *c,
-                                  const NLTypeId *parameters, size_t count,
-                                  NLTypeId result)
-{
-    return count == 1 && parameters[0] == result &&
-           nl_transport_target(c, result);
-}
-
-/* Shape of a source definition, with no authority at an actual call.
- * Only CHECK can establish the two incoming originals and their exits. */
-bool nl_owner_choice_signature(const NLSemanticContext *c,
-                               const NLTypeId *parameters, size_t count,
-                               NLTypeId result)
-{
-    if (count < 2 || !nl_transport_target(c, result) ||
-        !c->types[result - 1].one_backing_target)
-        return false;
-    size_t owners = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const NLTypeId type = parameters[i];
-        if (type == result)
-            ++owners;
-        else if (type != nl_semantic_core_type(c, NL_TYPE_BOOL) &&
-                 type != nl_semantic_core_type(c, NL_TYPE_U8) &&
-                 type != nl_semantic_core_type(c, NL_TYPE_USIZE))
-            return false;
-    }
-    return owners == 2;
-}
-
 NLCheckStatus nl_allocated_grant(NLSemanticContext *c, NLTypeId option,
                                  NLTypeId h, bool success,
                                  NLCheckedNodeView *event,

@@ -111,21 +111,19 @@ static inline bool actual(Program *p)
     printf("actual status=%d code=%s\n", (int)s,
            d.diagnostic.code ? d.diagnostic.code : "none");
     CHECK(s == NL_CHECK_OK && p->artifact);
-    CHECK(nl_checked_proof_class(p->artifact) == NL_CHECKED_MACHINE_PROVED);
-    CHECK(nl_h_custody_result_valid(p->artifact, nl_checked_root(p->artifact)));
-    CHECK(nl_h_origin_validate(p->artifact));
+    CHECK(nl_h_custody_entry_sealed(p->artifact));
     return true;
 }
 static bool proved(const Program *p)
 {
-    CHECK(nl_checked_proof_class(p->artifact) == NL_CHECKED_MACHINE_PROVED);
+    CHECK(nl_h_custody_entry_sealed(p->artifact));
     return true;
 }
 static inline bool refused(const Program *p, const char *label)
 {
-    const NLCheckedProofClass kind = nl_checked_proof_class(p->artifact);
-    printf("tamper %s public-proof=%d\n", label, (int)kind);
-    CHECK(kind == NL_CHECKED_PROOF_INVALID);
+    const bool sealed = nl_h_custody_entry_sealed(p->artifact);
+    printf("tamper %s sealed=%d\n", label, (int)sealed);
+    CHECK(!sealed);
     return true;
 }
 #endif

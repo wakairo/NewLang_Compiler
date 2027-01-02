@@ -19,8 +19,8 @@ typedef struct {
 } Pairing;
 
 /* A member that is added to these views has to be compared below. The reading
- * of the unit (ordinary_only, with_bodies, specialized, unentered, promises,
- * definition_trace, summaries, told) is the same in all its worlds. */
+ * of the unit (with_bodies, unentered, promises, definition_trace, summaries,
+ * told) is the same in all its worlds. */
 _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 336 &&
                                        sizeof(NLSemanticPlaceView) == 152 &&
                                        sizeof(NLBindingEntry) == 48 &&
@@ -31,7 +31,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 336 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
                                        sizeof(NLRawRegionEntry) == 208 &&
-                                       sizeof(NLSemanticContext) == 256),
+                                       sizeof(NLSemanticContext) == 248),
                "compare the new member of a semantic view");
 
 /* What a definition calls an object of its entry decides nothing here. But the

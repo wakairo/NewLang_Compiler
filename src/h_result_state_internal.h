@@ -268,29 +268,8 @@ static bool result_world(HResultBytes *s, const NLSemanticContext *c)
 }
 
 /* A whole-value result also uses the actual exit, where present. */
-static bool result_transport_state(HResultBytes *s, const NLCheckedFragment *f,
-                                   const NLSemanticContext *c)
+static bool result_transport_state(void)
 {
-    const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
-    const NLTypeId type =
-        root ? (root->terminates ? root->returned.type : root->type) : 0;
-    if (!nl_transport_target(c, type))
-        return true;
-    if (!result_bytes(s, &f->function_target, sizeof(f->function_target)) ||
-        !result_bytes(s, &f->exits, sizeof(f->exits)))
-        return false;
-    const size_t count = nl_control_exits_count(f->exits);
-    if (!result_bytes(s, &count, sizeof(count)))
-        return false;
-    for (size_t i = 0; i < count; ++i) {
-        const NLControlExitView *exit = nl_control_exit_view(f->exits, i);
-        if (!exit || !result_bytes(s, exit, sizeof(*exit)))
-            return false;
-        const NLSemanticContext *world =
-            nl_control_state_context((NLControlState *)exit->state);
-        if (!result_bytes(s, &world, sizeof(world)) || !result_world(s, world))
-            return false;
-    }
     return true;
 }
 
@@ -320,6 +299,6 @@ static bool result_fragment(HResultBytes *s, const NLCheckedFragment *f,
     return (result_planned_source(c, f->source)
                 ? result_bytes(s, &f->source, sizeof(f->source))
                 : result_source(s, f->source)) &&
-           result_transport_state(s, f, c);
+           result_transport_state();
 }
 #endif

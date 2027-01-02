@@ -1,0 +1,125 @@
+--- a/tests/p2167/owned.c
++++ b/tests/p2167/owned.c
+@@ -112,8 +112,7 @@
+ 
+ static bool check_join(const NLCheckedFragment *entry)
+ {
+-    CHECK(nl_h_custody_validate(entry) &&
+-          nl_h_custody_entry_sealed(entry));
++    CHECK(nl_h_custody_validate(entry) && nl_h_custody_entry_sealed(entry));
+     const NLCheckedFragment *main =
+         nl_checked_call_body(entry, nl_checked_root(entry));
+     CHECK(main);
+--- a/tests/p2186/entry_gate.c
++++ b/tests/p2186/entry_gate.c
+@@ -65,8 +65,8 @@
+ {
+     assert(argc == 3 || argc == 4);
+     scenario = argv[1];
+-    const int status = argc == 4 ? emit_c17_to(argv[3], argv[2])
+-                                 : compile_v0(argv[2], false);
++    const int status =
++        argc == 4 ? emit_c17_to(argv[3], argv[2]) : compile_v0(argv[2], false);
+     if (strcmp(scenario, "valid") != 0) {
+         assert(entry && !changed);
+         fprintf(stderr, "entry sealed: %d\n", sealed);
+--- a/tests/p2204/probe.c
++++ b/tests/p2204/probe.c
+@@ -208,8 +208,7 @@
+ {
+     const NLCheckedNodeId entry = nl_checked_root(n->entry);
+     const NLCheckedFragment *caller = nl_checked_call_body(n->entry, entry);
+-    CHECK(caller &&
+-          nl_h_custody_entry_sealed(n->entry));
++    CHECK(caller && nl_h_custody_entry_sealed(n->entry));
+     const NLCheckedNodeId id =
+         find_after(caller, NL_CHECKED_REGISTERED_CALL, 0);
+     const NLCheckedNodeView *call = nl_checked_node_view(caller, id);
+--- a/tests/p2324/probe.c
++++ b/tests/p2324/probe.c
+@@ -50,9 +50,8 @@
+     if (strcmp(argv[1], "layout") == 0)
+         return layout_rollback(argv[2]) ? 0 : 1;
+     TestNode test = {0};
+-    bool ok =
+-        node_checked_load(argv[2], &test) &&
+-        nl_h_custody_entry_sealed(test.entry);
++    bool ok = node_checked_load(argv[2], &test) &&
++              nl_h_custody_entry_sealed(test.entry);
+     if (ok) {
+         for (int a = 3; a < argc; ++a) {
+             size_t id = 1;
+--- a/tests/p2327/probe.c
++++ b/tests/p2327/probe.c
+@@ -250,10 +250,10 @@
+ {
+     TestNode checked = {0};
+     const bool places = argc == 3 && strcmp(argv[2], "places") == 0;
+-    const bool ok =
+-        (argc == 2 || places) && node_checked_load(argv[1], &checked) &&
+-        nl_h_custody_entry_sealed(checked.entry) &&
+-        (places ? observe_places(&checked) : observe(&checked));
++    const bool ok = (argc == 2 || places) &&
++                    node_checked_load(argv[1], &checked) &&
++                    nl_h_custody_entry_sealed(checked.entry) &&
++                    (places ? observe_places(&checked) : observe(&checked));
+     node_checked_destroy(&checked);
+     return ok ? 0 : 1;
+ }
+--- a/tests/p2567/frozen_test.c
++++ b/tests/p2567/frozen_test.c
+@@ -1,7 +1,7 @@
+ /* A copy of what arrays held keeps the parts that it has in common with other
+  * copies once, and still tells every difference. */
+-#include "../support/copy_state.h"
+ #include "../../src/copy_body_internal.h"
++#include "../support/copy_state.h"
+ 
+ #include <stdint.h>
+ #include <stdio.h>
+--- a/tests/p2567/seal_oom.c
++++ b/tests/p2567/seal_oom.c
+@@ -1,8 +1,8 @@
+ /* Fails each allocation of the seals of finished calls, one at a time. The
+  * context goes back to its state before the call, and the same call then
+  * succeeds. */
+-#include "../support/copy_state.h"
+ #include "../p1463/program.h"
++#include "../support/copy_state.h"
+ 
+ NLCheckStatus __real_nl_h_custody_seal_result(NLCheckedFragment *,
+                                               const NLCheckedFragment *,
+@@ -47,8 +47,7 @@
+               !memcmp(&before, &after, sizeof(before)));
+     }
+     printf("seal OOM at each of %zu mallocs\n", failed);
+-    CHECK(failed && proved(&p) &&
+-          nl_h_custody_entry_sealed(p.artifact));
++    CHECK(failed && proved(&p) && nl_h_custody_entry_sealed(p.artifact));
+     nl_copy_state_destroy(&anchor);
+     destroy(&p);
+     return true;
+--- a/tests/p733/driver_test.c
++++ b/tests/p733/driver_test.c
+@@ -88,7 +88,8 @@
+         }
+         calls = 0;
+         injecting = true;
+-        int result = compile_v0_to_with_contracts(path, false, output, NULL, false, NULL);
++        int result = compile_v0_to_with_contracts(path, false, output, NULL,
++                                                  false, NULL);
+         injecting = false;
+         long length = ftell(output);
+         if (fclose(output)) {
+--- a/tests/p752/driver_test.c
++++ b/tests/p752/driver_test.c
+@@ -44,7 +44,8 @@
+         }
+         calls = 0;
+         injecting = true;
+-        int result = compile_v0_to_with_contracts(path, check, output, NULL, false, NULL);
++        int result = compile_v0_to_with_contracts(path, check, output, NULL,
++                                                  false, NULL);
+         injecting = false;
+         long length = ftell(output);
+         if (fclose(output) || (length != 0) != (!check && result == 0) ||

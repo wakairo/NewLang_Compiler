@@ -50,9 +50,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "layout") == 0)
         return layout_rollback(argv[2]) ? 0 : 1;
     TestNode test = {0};
-    bool ok =
-        node_checked_load(argv[2], &test) &&
-        nl_h_custody_entry_evidence(test.entry) == NL_ENTRY_EVIDENCE_WORLD;
+    bool ok = node_checked_load(argv[2], &test) &&
+              nl_h_custody_entry_sealed(test.entry);
     if (ok) {
         for (int a = 3; a < argc; ++a) {
             size_t id = 1;

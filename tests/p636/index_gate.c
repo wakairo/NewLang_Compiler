@@ -1,17 +1,9 @@
 /* Genuine source-issued worlds only. No semantic seed or host-created owner.
- * Direct shared-validator tests are independent of IF backend admission. */
-#define main newlang_driver_main
-#include "../../src/main.c"
-#undef main
+ * An index that leaves its table is refused by the shared validator. */
+#include "../../src/semantic_internal.h"
 #include "../support/list_edit.h"
 #include "../support/node_checked.h"
 
-static bool driver(const TestNode *n)
-{
-    V0Program p = {.unit = nl_semantic_unit_type(n->context),
-                   .u8 = nl_semantic_core_type(n->context, NL_TYPE_U8)};
-    return v0_validate_call(n->entry, nl_checked_root(n->entry), &p);
-}
 static uint64_t fingerprint(const NLSemanticContext *c)
 {
     uint64_t h = UINT64_C(14695981039346656037);
@@ -25,7 +17,7 @@ static uint64_t fingerprint(const NLSemanticContext *c)
             h = (h ^ arrays[a][i]) * UINT64_C(1099511628211);
     return h;
 }
-static bool controls(NLSemanticContext *c, const TestNode *n)
+static bool controls(NLSemanticContext *c)
 {
     CHECK(nl_fixed_validate(c) == NL_CHECK_OK &&
           nl_sem_validate(c) == NL_CHECK_OK);
@@ -59,8 +51,6 @@ static bool controls(NLSemanticContext *c, const TestNode *n)
             fprintf(stderr, "%s: returned %d\n", label, (int)status);          \
         CHECK(status == NL_CHECK_INTERNAL_ERROR && readonly &&                 \
               test_unchanged(c, before) && nl_sem_validate(c) == NL_CHECK_OK); \
-        if (n != NULL)                                                         \
-            CHECK(driver(n));                                                  \
         ++rejected;                                                            \
     } while (0)
     REFUSE("root_value_zero", r->current_value = 0);
@@ -88,16 +78,6 @@ static bool controls(NLSemanticContext *c, const TestNode *n)
     REFUSE("member_value_past_end",
            test_set_field(c, saved_root.current_value, 0, c->value_count + 1));
 #undef REFUSE
-    if (n != NULL) {
-        /* Zero parent is a legitimate no-parent sentinel, not an invalid
-         * subscript. The original-child relation is still refused by the
-         * private source consumer; no new universal place rule is added. */
-        child->parent_aggregate = 0;
-        const bool accepted = driver(n);
-        *child = saved_child;
-        CHECK(!accepted && test_unchanged(c, before) && driver(n));
-        puts("zero_parent_sentinel=private_relation_REJECT");
-    }
     printf("P636 source_world root=%zu direct_rejects=%zu "
            "status=NL_CHECK_INTERNAL_ERROR "
            "original=PASS restored=UNCHANGED readonly=PASS\n",
@@ -108,7 +88,7 @@ static bool controls(NLSemanticContext *c, const TestNode *n)
 static bool registered(const char *path)
 {
     TestNode n = {0};
-    CHECK(node_checked_load(path, &n) && driver(&n));
+    CHECK(node_checked_load(path, &n));
     const NLCheckedFragment *f =
         nl_checked_call_body(n.entry, nl_checked_root(n.entry));
     NLCheckedNodeId id = 0;
@@ -119,9 +99,8 @@ static bool registered(const char *path)
     for (size_t a = 0; a < 2; ++a) {
         const NLCheckedFragment *arm = nl_checked_if_arm(f, id, a);
         CHECK(arm != NULL &&
-              controls((NLSemanticContext *)nl_checked_context(arm), &n));
+              controls((NLSemanticContext *)nl_checked_context(arm)));
     }
-    CHECK(driver(&n));
     node_checked_destroy(&n);
     return true;
 }
@@ -146,7 +125,7 @@ static bool plain(void)
     nl_source_destroy(source);
     TestChecked checked = {0};
     CHECK(test_run(c, creation, TEST_SOURCE, NL_CHECK_OK, NULL, &checked) &&
-          controls(c, NULL));
+          controls(c));
     test_checked_destroy(&checked);
     nl_semantic_destroy(c);
     return true;

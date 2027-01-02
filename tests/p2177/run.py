@@ -339,23 +339,6 @@ def generated_pairwise():
             yield f"M{39 + 3*i + j}", text, 1, 0, expected
 
 
-def observer(root, compiler, host, sanitizer):
-    scratch = root / "r8"
-    scratch.mkdir()
-    flags = []
-    if sanitizer != "none":
-        flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
-    if sanitizer == "address":
-        flags += ["-fno-pie", "-no-pie"]
-    driver = root / "observer-cc"
-    driver.write_text("#!/bin/sh\nexec " + shlex.join([host, *flags]) + ' "$@"\n')
-    driver.chmod(0o700)
-    subprocess.run([sys.executable, "-B", R / "run.py",
-                    "--compiler", compiler, "--include", TESTS.parent / "include",
-                    "--libraries", compiler.parent, "--cc", driver,
-                    "--scratch", scratch], check=True, timeout=120)
-
-
 def perturbations():
     cases = {item[0]: ((group / (item[1] + ".nl")).read_text(), *item[2:])
              for group, entries in ((R, R_CASES), (P, P_CASES)) for item in entries}
@@ -486,8 +469,6 @@ def main(compiler, host, sanitizer, fault_driver):
     with TemporaryDirectory(prefix="p2177-checked-if-") as directory:
         root = Path(directory)
         mine = turns()
-        if mine():
-            observer(root, compiler, host, sanitizer)
         if mine():
             negatives(root, compiler)
         if mine():

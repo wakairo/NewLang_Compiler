@@ -167,7 +167,6 @@ typedef struct {
      * complete closure against a post-state derived solely from the parent.
      * IDs are ancestor-prefix identities in this fragment's world; arm-local
      * IDs remain qualified by nl_checked_match_arm's owned path. */
-    bool captured_frame_closed;
     NLBackingRegionId captured_backing;
     NLPlaceId captured_root;
     NLIncarnationId captured_incarnation;
@@ -230,53 +229,6 @@ typedef struct {
     NLReferenceFacts reference_result; /* checked ptr_from_ref facts */
 } NLCheckedNodeView;
 
-/* Source authentication is not proof of an author's true premise. These
- * additive observations issue neither reference/owner rights nor truth.
- * Existing public structures and ordinary checked reference facts are intact.
- */
-typedef enum {
-    NL_CHECKED_PROOF_INVALID,
-    NL_CHECKED_MACHINE_PROVED,
-    NL_CHECKED_AUTHOR_PREMISE
-} NLCheckedProofClass;
-enum {
-    NL_AUTHOR_PTR_TARGET_DOMAIN = 1
-};
-typedef struct {
-    const NLSource *source; /* retained body Source, not just a filename */
-    const NLCheckedFragment *owner;
-    NLSourceSpan span;
-    NLCheckedNodeId operation, pointer_argument, stability_argument;
-    NLCheckedNodeId pointer_if, projection, read;
-    NLTypeId target_type;
-    NLValueId pointer_value, reference_value, read_value;
-    NLDomainId domain;
-    NLScopeId scope;
-    /* Conditional anchor under assumed_conditions, NEVER NLReferenceFacts. */
-    NLPlaceId conditional_target;
-    NLIncarnationId conditional_incarnation;
-    NLBackingRange conditional_range;
-    unsigned assumed_conditions;
-    bool stable_at_operation, original_live_at_operation, loan_closed;
-} NLCheckedLocalAssumptionView;
-/* Historical GET of a sealed record. Current caller/world integrity and the
- * human premise are not certified by observation. out is untouched on false. */
-bool nl_checked_local_assumption_view(const NLCheckedFragment *,
-                                      NLCheckedNodeId,
-                                      NLCheckedLocalAssumptionView *out);
-/* NL_CHECK_OK verifies current source/call/record integrity only. The author
- * premise remains an assumption. */
-NLCheckStatus nl_checked_local_assumption_origin(const NLCheckedFragment *,
-                                                 NLCheckedNodeId);
-/* Classifies the custody owner's whole root. Requires canonical membership,
- * authenticated whole custody, and a current result seal at the owner's
- * root node. NL_CHECKED_PROOF_INVALID covers failed authentication and a
- * missing or failed root seal. A genuine ordinary readonly entry can have
- * committed BODY evidence and valid nested results without a root seal.
- * For a qualified root, the class records whether any recorded read relies
- * on an author premise. */
-NLCheckedProofClass nl_checked_proof_class(const NLCheckedFragment *);
-
 /* Owned artifact, immutable after success. Nodes borrow artifact until destroy.
  * Copy views if retaining them across destruction. No syntax pointers, LLVM
  * objects, tuples or semantic ownership transfer on destruction. Result values
@@ -289,14 +241,6 @@ const NLCheckedNodeView *nl_checked_node_view(const NLCheckedFragment *,
                                               NLCheckedNodeId);
 const NLSource *nl_checked_source(const NLCheckedFragment *);
 const NLSemanticContext *nl_checked_context(const NLCheckedFragment *);
-/* Terminal receiver actual entry, after argument evaluation, before effects. */
-const NLSemanticContext *nl_checked_owner_entry(const NLCheckedFragment *,
-                                                NLCheckedNodeId);
-/* Borrowed immutable ancestor-prefix proof target, owned by fragment.
- * NULL unless this exact match proved changed captured closure. */
-const NLSemanticContext *nl_checked_captured_post(const NLCheckedFragment *,
-                                                  NLCheckedNodeId match);
-
 /* Borrowed arm evidence in source order. Its semantic IDs belong exclusively
  * to nl_checked_context(arm), an artifact-owned hypothetical branch snapshot.
  * They never identify public-context values. The parent owns/destroys arms and
@@ -321,13 +265,8 @@ const NLCheckedFragment *nl_checked_loop_body(const NLCheckedFragment *,
  * post-Break current, original lifetime or caller result authority. */
 bool nl_checked_loop_break_provenance_valid(const NLCheckedFragment *,
                                             NLCheckedNodeId loop);
-
 /* Borrows owned BODY evidence for historical inspection. The body retains
- * its plan source and uses the same public context as the call.
- * Namespace locals are hidden or ended after completion. Stable historical
- * IDs remain. For a current claim, use the applicable role-specific validation
- * where provided. A non-null BODY view does not itself validate a current
- * result or whole root. */
+ * its plan source and uses the same public context as the call. */
 const NLCheckedFragment *nl_checked_call_body(const NLCheckedFragment *,
                                               NLCheckedNodeId call);
 

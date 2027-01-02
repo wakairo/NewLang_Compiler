@@ -1,6 +1,7 @@
 /* A copy of what arrays held keeps the parts that it has in common with other
  * copies once, and still tells every difference. */
 #include "../../src/copy_body_internal.h"
+#include "../support/copy_state.h"
 
 #include <stdint.h>
 #include <stdio.h>

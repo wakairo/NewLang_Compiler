@@ -1,6 +1,7 @@
 /* SUPPORTING programmatic claims, never the actual-source positive witness.
  * Exercise the exact read-only write predicate and existing mutation blockers
  * on a logical allocated root. No host address or runtime Node is involved. */
+#include "../../src/fixed_field_internal.h"
 #include "../../src/semantic_internal.h"
 #include "../support/semantic_check.h"
 
@@ -9,13 +10,14 @@ static bool run(void)
     NLSemanticContext *c = NULL;
     NLTypeId h, option, pointer, allocated_option;
     CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
-    CHECK(nl_recursive_header(c, "Node", &h) == NL_CHECK_OK);
+    CHECK(nl_link_header(c, "Node", &h) == NL_CHECK_OK);
     CHECK(nl_sem_compound(c, NL_TYPE_PTR, h, NL_ACCESS_READ, false, &pointer) ==
           NL_CHECK_OK);
     CHECK(nl_recursive_option(c, pointer, &option) == NL_CHECK_OK);
     const NLAggregateField fields[] = {
         {"next", option}, {"payload", nl_semantic_core_type(c, NL_TYPE_U8)}};
-    CHECK(nl_recursive_complete(c, h, fields, 2) == NL_CHECK_OK);
+    CHECK(nl_sem_register_copy_product(c, "Node", fields, 2, &h) ==
+          NL_CHECK_OK);
     CHECK(nl_allocated_registry(c, h, &allocated_option) == NL_CHECK_OK);
     CHECK(nl_sem_compound(c, NL_TYPE_PTR, h, NL_ACCESS_READ, false, &pointer) ==
           NL_CHECK_OK);

@@ -7,7 +7,4 @@
  * no storage, placement or lifetime authority. */
 bool nl_allocated_copy_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *, NLTypeId);
-bool nl_allocated_copy_body(const NLCheckedFragment *,
-                            const NLSemanticContext *);
-
 #endif
