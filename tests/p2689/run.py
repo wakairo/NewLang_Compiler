@@ -115,6 +115,8 @@ def main(compiler, host, sanitizer, part, parts):
             result = SUPPORT["run"](compiler, "--check", path)
             assert result.returncode == 3 and f"[{code}]".encode() in result.stderr, (
                 name, code, result.returncode, result.stderr, path.read_text())
+        # One owner is built again in each round, and the other one leaves the loop.
+        SUPPORT["success"](compiler, "--check", Path(__file__).with_name("two-owners.nl"))
     print("p2689: loops in one another that replace their owner")
 
 
