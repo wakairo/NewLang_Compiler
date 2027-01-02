@@ -34,15 +34,15 @@ def require(condition, message):
 
 
 def main():
-    (compiler, optin, cc, repo, sanitizer, scalar_probe, pair_probe,
-     array1_probe, array2_probe, node_probe, five_probe) = sys.argv[1:]
+    (compiler, cc, repo, sanitizer, scalar_probe, pair_probe,
+     node_probe, five_probe) = sys.argv[1:]
     repo = Path(repo)
     directory = repo / 'tests/p584'
     cases = [
         ('bounds', compiler, directory / 'bounds.nl', [scalar_probe]),
         ('pair', compiler, repo / 'tests/p521/combined_true.nl', [pair_probe]),
-        ('array1', optin, repo / 'tests/p534/original.nl', [array1_probe]),
-        ('array2', optin, repo / 'tests/p541/two_roots.nl', [array2_probe]),
+        ('array1', compiler, repo / 'tests/p534/original.nl', []),
+        ('array2', compiler, repo / 'tests/p541/two_roots.nl', []),
         ('node', compiler, repo / 'tests/p471/asymmetric.nl',
          [node_probe, 'evidence']),
         ('five', compiler, repo / 'tests/fixtures/five_root_three_field.nl',
@@ -76,9 +76,10 @@ def main():
                     f'{name}: source/check/C17 failed: {check} {emitted}')
             text = emitted.stdout
             require(text.count(GUARD) == 1, f'{name}: lost target guard')
-            owned = run([*probe, str(source)])
-            require(owned.returncode == 0 and owned.stdout and not owned.stderr,
-                    f'{name}: source-issued public observation failed: {owned}')
+            if probe:
+                owned = run([*probe, str(source)])
+                require(owned.returncode == 0 and owned.stdout and not owned.stderr,
+                        f'{name}: source-issued public observation failed: {owned}')
             path = root / f'{name}.c'
             path.write_text(text)
             # Five-root runtime also requires the existing host allocation

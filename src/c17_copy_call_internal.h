@@ -163,12 +163,19 @@ static const NLIntegerType *copy_call_integer_type(const NLSemanticContext *c,
     return integer;
 }
 
+/* The core type `uintptr`, a number that says where an address is. */
+static bool copy_call_coordinate_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && type == nl_semantic_core_type(c, NL_TYPE_UINTPTR);
+}
+
 static bool copy_call_scalar(const CopyCallPlan *plan,
                              const NLSemanticContext *context, NLTypeId type)
 {
     return type &&
            (type == plan->byte || type == plan->boolean ||
-            type == plan->address || copy_call_integer_type(context, type));
+            type == plan->address || copy_call_integer_type(context, type) ||
+            copy_call_coordinate_type(context, type));
 }
 
 static bool copy_grant_bundle(const NLSemanticContext *c, NLTypeId type)
@@ -3755,6 +3762,81 @@ static bool copy_call_address_comparison(NLCheckedKind kind)
            kind == NL_CHECKED_ADDR_INEQUALITY;
 }
 
+static bool copy_call_coordinate_comparison(NLCheckedKind kind)
+{
+    return kind == NL_CHECKED_UINTPTR_EQUALITY ||
+           kind == NL_CHECKED_UINTPTR_INEQUALITY;
+}
+
+/* A conversion from or to a coordinate. Its C is a cast. */
+static bool copy_call_coordinate_conversion(const NLCheckedFragment *f,
+                                            const NLCheckedNodeView *node)
+{
+    const NLCheckedNodeView *a = nl_checked_node_view(f, node->first_argument);
+    return node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
+           (node->kind == NL_CHECKED_NUMERIC_CONVERSION && a &&
+            (copy_call_coordinate_type(f->context, node->type) ||
+             copy_call_coordinate_type(f->context, a->type)));
+}
+
+/* Repeat what CHECK computed of a coordinate, from the operands again. */
+static bool copy_call_coordinate(CopyCallPlan *plan, CopyCallFrame *frame,
+                                 NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *a = nl_checked_node_view(f, node->first_argument);
+    NLSemanticValueView x, y, value;
+    if (!plan->world_sealed || !a || node->first_argument >= id ||
+        !node->has_scalar_result || !copy_call_scalar_value(f, node, &value) ||
+        !copy_call_scalar_value(f, a, &x) ||
+        !copy_call_expression(plan, frame, node->first_argument, depth + 1))
+        return false;
+    if (copy_call_coordinate_conversion(f, node)) {
+        const NLSemanticTypeKind from = c->types[a->type - 1].view.kind;
+        const NLSemanticTypeKind to = c->types[node->type - 1].view.kind;
+        const bool address = from == NL_TYPE_ADDR || to == NL_TYPE_ADDR;
+        if (node->argument_count != 1 || a->next_argument ||
+            (from != NL_TYPE_UINTPTR && to != NL_TYPE_UINTPTR) || from == to ||
+            value.scalar_known != x.scalar_known ||
+            value.scalar_value != x.scalar_value)
+            return false;
+        return address || (x.scalar_known &&
+                           nl_scalar_conversion_fits(from, to, x.scalar_value));
+    }
+    const NLCheckedNodeView *b = nl_checked_node_view(f, a->next_argument);
+    if (!copy_call_coordinate_type(c, a->type) || node->argument_count != 2 ||
+        !b || a->next_argument >= id || b->next_argument ||
+        !copy_call_scalar_value(f, b, &y) ||
+        !copy_call_expression(plan, frame, a->next_argument, depth + 1))
+        return false;
+    if (copy_call_coordinate_comparison(node->kind)) {
+        const NLScalarComparison op = nl_comparison_read(f->source, node->name);
+        const bool known = x.scalar_known && y.scalar_known;
+        return node->type == plan->boolean && b->type == a->type &&
+               op == (node->kind == NL_CHECKED_UINTPTR_EQUALITY
+                          ? NL_COMPARE_EQUAL
+                          : NL_COMPARE_UNEQUAL) &&
+               value.scalar_known == known &&
+               value.scalar_value ==
+                   (known &&
+                    nl_comparison_truth(op, x.scalar_value, y.scalar_value));
+    }
+    NLScalarValue expected = {.type = node->type};
+    return nl_coordinate_operation(node->kind) && b->type == plan->usize &&
+           node->type == (node->kind == NL_CHECKED_UINTPTR_REMAINDER
+                              ? plan->usize
+                              : a->type) &&
+           nl_coordinate_arithmetic(
+               node->kind,
+               (NLScalarValue){a->type, x.scalar_known, x.scalar_value},
+               (NLScalarValue){b->type, y.scalar_known, y.scalar_value},
+               &expected) == NL_CHECK_OK &&
+           value.scalar_known == expected.known &&
+           value.scalar_value == expected.value;
+}
+
 /* An observed address and a comparison of two of them are values that nobody
  * knows. Neither may keep anything of the pointer. */
 static bool copy_call_address(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -4594,6 +4676,8 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
             return copy_call_grant_match(plan, frame, id, depth);
         return copy_call_sum_match(plan, frame, id, depth);
     case NL_CHECKED_NUMERIC_CONVERSION:
+        if (copy_call_coordinate_conversion(f, node))
+            return copy_call_coordinate(plan, frame, id, depth);
         if (nl_ordinary_integer_conversion(f, f->context, node)) {
             if (!plan->world_sealed ||
                 !copy_call_integer_type(f->context, node->type) ||
@@ -4614,6 +4698,13 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_ADDR_EQUALITY:
     case NL_CHECKED_ADDR_INEQUALITY:
         return copy_call_address(plan, frame, id, depth);
+    case NL_CHECKED_ADDRESS_DATA_CONVERSION:
+    case NL_CHECKED_UINTPTR_EQUALITY:
+    case NL_CHECKED_UINTPTR_INEQUALITY:
+    case NL_CHECKED_UINTPTR_REMAINDER:
+    case NL_CHECKED_UINTPTR_ADDITION:
+    case NL_CHECKED_UINTPTR_SUBTRACTION:
+        return copy_call_coordinate(plan, frame, id, depth);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
     case NL_CHECKED_USIZE_COMPARISON:
@@ -4668,6 +4759,8 @@ static NLSymbolId copy_call_local(const CopyCallPlan *plan, NLSymbolId symbol)
     return names->number[symbol];
 }
 
+static bool copy_call_emit_type(FILE *, const NLSemanticContext *, NLTypeId);
+
 static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
                                  NLCheckedNodeId id, size_t depth,
                                  const CopyCallPlan *plan)
@@ -4718,6 +4811,12 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
             node->scalar_result.value);
     if (node->kind == NL_CHECKED_STORAGE_READ_BYTE)
         return fprintf(stream, "nl_raw_byte_%zu", id) >= 0;
+    if (copy_call_coordinate_conversion(f, node))
+        return fputc('(', stream) != EOF &&
+               copy_call_emit_type(stream, f->context, node->type) &&
+               fputc(')', stream) != EOF &&
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan);
     if (nl_ordinary_integer_conversion(f, f->context, node)) {
         const NLIntegerType *target =
             copy_call_integer_type(f->context, node->type);
@@ -4761,6 +4860,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         node->kind == NL_CHECKED_INTEGER_NEGATION ||
         node->kind == NL_CHECKED_BOOL_NEGATION ||
         copy_call_address_comparison(node->kind) ||
+        copy_call_coordinate_comparison(node->kind) ||
+        nl_coordinate_operation(node->kind) ||
         nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_IDENTIFIER)
@@ -4819,6 +4920,7 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
     case NL_TYPE_BOOL:
         return fputs("_Bool", stream) >= 0;
     case NL_TYPE_ADDR:
+    case NL_TYPE_UINTPTR:
         return fputs("uintptr_t", stream) >= 0;
     case NL_TYPE_U8:
     case NL_TYPE_BYTE:
@@ -5497,15 +5599,19 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
     const char *op;
     switch (node->kind) {
     case NL_CHECKED_ADDR_EQUALITY:
+    case NL_CHECKED_UINTPTR_EQUALITY:
         op = "==";
         break;
     case NL_CHECKED_ADDR_INEQUALITY:
+    case NL_CHECKED_UINTPTR_INEQUALITY:
         op = "!=";
         break;
     case NL_CHECKED_USIZE_ADDITION:
+    case NL_CHECKED_UINTPTR_ADDITION:
         op = "+";
         break;
     case NL_CHECKED_USIZE_SUBTRACTION:
+    case NL_CHECKED_UINTPTR_SUBTRACTION:
         op = "-";
         break;
     case NL_CHECKED_USIZE_MULTIPLICATION:
@@ -5515,6 +5621,7 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
         op = "/";
         break;
     case NL_CHECKED_USIZE_REMAINDER:
+    case NL_CHECKED_UINTPTR_REMAINDER:
         op = "%";
         break;
     default:
@@ -6000,7 +6107,8 @@ static bool copy_call_emit_operation(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedKind kind = node->kind;
     if (kind == NL_CHECKED_TRY_ALLOCATE_ONE && node->symbol)
         return copy_call_emit_trial(stream, f->context, node, id, depth);
-    if (kind == NL_CHECKED_NUMERIC_CONVERSION)
+    if (kind == NL_CHECKED_NUMERIC_CONVERSION ||
+        kind == NL_CHECKED_ADDRESS_DATA_CONVERSION)
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
                                          plan);
     if (kind == NL_CHECKED_ASSERT)
@@ -6105,7 +6213,8 @@ static bool copy_call_emit_operation(FILE *stream, const NLCheckedFragment *f,
                                     plan) &&
                fputs(");\n", stream) >= 0;
     if (nl_if_field_scalar_operation(kind) ||
-        copy_call_address_comparison(kind))
+        copy_call_address_comparison(kind) ||
+        copy_call_coordinate_comparison(kind) || nl_coordinate_operation(kind))
         return copy_call_emit_binary(stream, f, id, depth, plan);
     return true;
 }
@@ -6655,7 +6764,7 @@ static void export_mark_reached(const NLSemanticContext *c, bool *reached)
                  n = n->owned_next)
                 for (size_t j = 0; j < c->function_count; ++j)
                     if (n->view.kind == NL_SYNTAX_EXPR_CALL && !reached[j] &&
-                        nl_array4_word(body->source, n->view.data.call.callee,
+                        nl_source_word(body->source, n->view.data.call.callee,
                                        c->functions[j].name))
                         more = reached[j] = true;
         }
@@ -6710,7 +6819,7 @@ static bool copy_call_complete_promises(const CopyCallPlan *plan,
                  n = n->owned_next)
                 for (size_t j = 0;
                      n->view.kind == NL_SYNTAX_EXPR_CALL && j < functions; ++j)
-                    if (nl_array4_word(body->source, n->view.data.call.callee,
+                    if (nl_source_word(body->source, n->view.data.call.callee,
                                        c->functions[j].name)) {
                         if (counted)
                             sites[count] = (CopyCallSite){

@@ -24,13 +24,13 @@ static const char *assured_call(const NLSource *source, NLSourceSpan name)
         "u8", "u16", "u32", "u64", "usize", "uintptr", "m8",  "m16",
         "i8", "i16", "i32", "i64", "isize", "m32",     "m64",
     };
-    if (nl_array4_word(source, name, "assert"))
+    if (nl_source_word(source, name, "assert"))
         return "stop";
     for (size_t i = 0; i < sizeof(ends) / sizeof(*ends); ++i)
-        if (nl_array4_word(source, name, ends[i]))
+        if (nl_source_word(source, name, ends[i]))
             return "release";
     for (size_t i = 0; i < sizeof(numbers) / sizeof(*numbers); ++i)
-        if (nl_array4_word(source, name, numbers[i]))
+        if (nl_source_word(source, name, numbers[i]))
             return "arithmetic";
     return "access";
 }

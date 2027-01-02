@@ -1,16 +1,12 @@
 #include "newlang/parser.h"
-#include "array4_source_internal.h"
 #include "newlang/lexer.h"
 #include "ordinary_integer_internal.h"
 #include "ordinary_name.h"
+#include "source_word_internal.h"
 #include "syntax_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE
-#define NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE 0
-#endif
 
 struct NLParser {
     const NLSource *source;
@@ -269,20 +265,6 @@ profile:
     return NULL;
 }
 
-static bool legacy_array_type(const NLSyntaxView *type, const NLSource *source)
-{
-    const NLSyntaxView *element = nl_syntax_node_view(type->data.array4.type);
-    const NLSyntaxView *payload =
-        element && element->kind == NL_SYNTAX_TYPE_APPLICATION
-            ? nl_syntax_node_view(element->data.aggregate.type_arguments)
-            : NULL;
-    return type->data.array4.count == 4 && payload &&
-           payload->kind == NL_SYNTAX_TYPE_NAME &&
-           nl_array4_word(source, element->data.aggregate.type_name,
-                          "Option") &&
-           nl_array4_word(source, payload->data.name, "u8");
-}
-
 static NLSyntaxNode *fixed_array_type(NLParser *parser, NLSourceSpan start)
 {
     if (!expect_punct(parser, '<', "ARRAY-TYPE", "expected Array argument"))
@@ -318,11 +300,8 @@ static NLSyntaxNode *fixed_array_type(NLParser *parser, NLSourceSpan start)
                            (NLSourceSpan){start.start_byte, end});
     if (!r)
         return NULL;
-    r->view.data.array4.type = element;
-    r->view.data.array4.count = count;
-    if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE &&
-        legacy_array_type(&r->view, parser->source))
-        r->view.kind = NL_SYNTAX_ARRAY4_TYPE;
+    r->view.data.array.type = element;
+    r->view.data.array.count = count;
     return r;
 }
 
@@ -1439,14 +1418,12 @@ ordinary_name:
         if (!expect_punct(parser, '}', "ARRAY4-CLOSE",
                           "expected Array initializer close"))
             goto done;
-        const NLSyntaxKind kind = t->view.kind == NL_SYNTAX_ARRAY4_TYPE
-                                      ? NL_SYNTAX_ARRAY4_CONSTRUCTOR
-                                      : NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR;
-        result = node(parser, kind, (NLSourceSpan){name.start_byte, end});
+        result = node(parser, NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR,
+                      (NLSourceSpan){name.start_byte, end});
         if (result != NULL) {
-            result->view.data.array4.type = t;
-            result->view.data.array4.elements = head;
-            result->view.data.array4.count = count;
+            result->view.data.array.type = t;
+            result->view.data.array.elements = head;
+            result->view.data.array.count = count;
         }
         goto done;
     }
@@ -2123,7 +2100,7 @@ static bool parameter_mark(NLParser *parser, const char *spelling,
                            NLSyntaxNode **parameter)
 {
     if (!*parameter ||
-        !nl_array4_word(parser->source, (*parameter)->view.data.name,
+        !nl_source_word(parser->source, (*parameter)->view.data.name,
                         spelling) ||
         !peek(parser) || punct(parser, ':'))
         return false;
@@ -2395,7 +2372,7 @@ static bool retained_recursive_shape(const NLParser *parser,
         if (i + 1 < count
                 ? type->kind != NL_SYNTAX_OPTION_PTR
                 : (type->kind != NL_SYNTAX_TYPE_NAME ||
-                   !nl_array4_word(parser->source, type->data.name, "u8")))
+                   !nl_source_word(parser->source, type->data.name, "u8")))
             return false;
     }
     return true;
@@ -2582,9 +2559,9 @@ static NLSyntaxNode *function_unit(NLParser *parser)
         for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next)
             if (n->view.kind == NL_SYNTAX_TYPE_APPLICATION) {
                 const NLSourceSpan name = n->view.data.aggregate.type_name;
-                if (nl_array4_word(parser->source, name, "Result") ||
-                    nl_array4_word(parser->source, name, "Option") ||
-                    nl_array4_word(parser->source, name, "HeapArray"))
+                if (nl_source_word(parser->source, name, "Result") ||
+                    nl_source_word(parser->source, name, "Option") ||
+                    nl_source_word(parser->source, name, "HeapArray"))
                     continue;
                 fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, n->view.span,
                      "P2-SYNTAX-UNSUPPORTED",
@@ -2598,96 +2575,6 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     }
     root->view.data.function_unit.declarations = head;
     return root;
-}
-
-/* Preserve the historical Array4 shapes in unit and retained-body parsing.
- * Other syntax keeps its ordinary Array types and calls for CHECK to resolve.
- */
-static void array4_support(NLParser *parser)
-{
-    if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE)
-        return;
-    size_t constructors = 0;
-    bool legacy_initializers = true;
-    for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
-        if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_TYPE &&
-            !legacy_array_type(&n->view, parser->source))
-            return;
-        if (n->view.kind != NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR)
-            continue;
-        ++constructors;
-        size_t some = 0;
-        for (const NLSyntaxNode *e = n->view.data.array4.elements; e;
-             e = e->argument_next) {
-            const NLSyntaxView *value = &e->view;
-            if (value->kind != NL_SYNTAX_SUM_CONSTRUCTOR ||
-                !value->data.constructor.type) {
-                legacy_initializers = false;
-                continue;
-            }
-            if (!nl_array4_word(parser->source, value->data.constructor.variant,
-                                "Some"))
-                continue;
-            const NLSyntaxView *payload =
-                nl_syntax_node_view(value->data.constructor.arguments);
-            if (++some > 1 ||
-                (payload && payload->kind != NL_SYNTAX_U8_LITERAL))
-                legacy_initializers = false;
-        }
-    }
-    if (!constructors)
-        return;
-    /* The legacy shape recognizers require legacy constructors. Restore the
-     * ordinary syntax if they do not recognize the complete shape. */
-    parser->tree->array4_promoted = true;
-    for (NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
-        if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_TYPE)
-            n->view.kind = NL_SYNTAX_ARRAY4_TYPE;
-        if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR)
-            n->view.kind = NL_SYNTAX_ARRAY4_CONSTRUCTOR;
-    }
-    const NLSyntaxView *root = &parser->tree->root->view;
-    if (constructors == 1 &&
-        (nl_array4_update_unit(parser->source, root) ||
-         nl_array4_update_body(parser->source, root,
-                               NL_ARRAY4_UPDATE_DEFER_COVERAGE, NULL)))
-        return;
-    const NLSyntaxNode *body = parser->tree->root;
-    if (root->kind == NL_SYNTAX_FUNCTION_UNIT) {
-        const NLSyntaxNode *fn = root->data.function_unit.declarations;
-        if (root->data.function_unit.count != 1 || !fn ||
-            fn->view.kind != NL_SYNTAX_FUNCTION ||
-            fn->view.data.function.count ||
-            !nl_array4_word(parser->source, fn->view.data.function.name,
-                            "main"))
-            goto ordinary;
-        body = fn->view.data.function.body;
-    }
-    if (!body || body->view.kind != NL_SYNTAX_BLOCK || constructors > 2)
-        goto ordinary;
-    const NLSyntaxNode *item = body->view.data.block.items;
-    for (size_t i = 0; i < constructors; ++i) {
-        if (!item || item->view.kind != NL_SYNTAX_BINDING ||
-            !item->view.data.binding.initializer ||
-            item->view.data.binding.initializer->view.kind !=
-                NL_SYNTAX_ARRAY4_CONSTRUCTOR)
-            goto ordinary;
-        item = item->argument_next;
-    }
-    const NLSyntaxNode *tail = body->view.data.block.tail;
-    if (!tail || tail->view.kind != NL_SYNTAX_EXPR_NAME ||
-        !nl_array4_word(parser->source, tail->view.data.name, "unit"))
-        goto ordinary;
-    if (item
-            ? !item->argument_next && item->view.kind == NL_SYNTAX_STATEMENT &&
-                  nl_array4_read_source(
-                      parser->source,
-                      nl_syntax_node_view(item->view.data.statement.expression),
-                      NULL)
-            : legacy_initializers)
-        return;
-ordinary:
-    nl_syntax_use_fixed_arrays(parser->tree);
 }
 
 typedef NLSyntaxNode *(*Fragment)(NLParser *parser);
@@ -2712,8 +2599,6 @@ static NLParseStatus fragment(NLParser *parser, NLSyntaxTree **out_tree,
              "host allocation failed while creating syntax owner");
     } else {
         parser->tree->root = parse(parser);
-        if (parser->status == NL_PARSE_OK && parser->tree->root)
-            array4_support(parser);
         if (parser->status == NL_PARSE_OK && peek(parser) &&
             parser->token.kind != NL_TOKEN_EOF) {
             fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,

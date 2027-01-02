@@ -195,7 +195,6 @@ static bool summary_body(const NLSemanticContext *c, const NLFunctionEntry *f,
     if (nl_body_create_told(out.text, parameters, f->count, &s->body) !=
         NL_CHECK_OK)
         return false;
-    nl_syntax_use_fixed_arrays(s->body->syntax);
     return true;
 }
 

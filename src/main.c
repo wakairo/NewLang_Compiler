@@ -2,7 +2,6 @@
 #define _XOPEN_SOURCE 700
 #endif
 #include "address_data_internal.h"
-#include "array4_source_internal.h"
 #include "c17_local_field_internal.h"
 #include "checked_c_target.h"
 #include "copy_body_internal.h"
@@ -12,7 +11,6 @@
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
 #include "linear_break_internal.h"
-#include "newlang/array4.h"
 #include "newlang/checked.h"
 #include "newlang/copy_body.h"
 #include "newlang/diagnostic.h"
@@ -29,6 +27,7 @@
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
+#include "source_word_internal.h"
 #include "syntax_internal.h"
 
 #include <errno.h>
@@ -6655,7 +6654,7 @@ static int compile_exports(const char *path, const NLSource *source,
         ExportCall *const call = &calls[count++];
         call->declaration = declaration;
         for (size_t i = 0; i < context->function_count; ++i)
-            if (nl_array4_word(source, declaration->data.function.name,
+            if (nl_source_word(source, declaration->data.function.name,
                                context->functions[i].name))
                 call->function = i + 1;
         NLCheckDiagnostic diagnostic = {0};
@@ -6775,7 +6774,7 @@ static int compile_told(const char *path, const NLSource *source,
             continue;
         ExportCall call = {.declaration = declaration};
         for (size_t i = 0; i < context->function_count; ++i)
-            if (nl_array4_word(source, declaration->data.function.name,
+            if (nl_source_word(source, declaration->data.function.name,
                                context->functions[i].name))
                 call.function = i + 1;
         if (called_from_c(&call) ? library || check_only
@@ -6850,7 +6849,7 @@ static bool declared_name(const NLSource *source, const NLSyntaxTree *unit,
          n = nl_syntax_next_argument(n)) {
         const NLSyntaxView *const declaration = nl_syntax_node_view(n);
         if (declaration->kind == NL_SYNTAX_FUNCTION &&
-            nl_array4_word(source, declaration->data.function.name, name)) {
+            nl_source_word(source, declaration->data.function.name, name)) {
             *span = declaration->data.function.name;
             return true;
         }
@@ -7033,6 +7032,16 @@ static int compile_v0_reading(const char *path, bool check_only,
                 strcmp(context->functions[i].name, "main") == 0 &&
                 !context->functions[i].count &&
                 context->functions[i].result == nl_semantic_unit_type(context);
+        for (size_t i = 0; !check_only && i < context->function_count; ++i)
+            if (context->functions[i].body &&
+                !strcmp(context->functions[i].name, "main") &&
+                context->functions[i].result !=
+                    nl_semantic_unit_type(context)) {
+                result = report_unsupported(
+                    source, unit, context,
+                    "a program starts at fn main() -> unit", path);
+                goto cleanup;
+            }
         /* Registration already completed every definition using symbolic
          * formals. A unit without an entry has nothing else to check. */
         if (check_only && !entry_point) {
@@ -7331,27 +7340,6 @@ static int compile_v0_reading(const char *path, bool check_only,
             result =
                 report_error("COPY-BODY-C-RESOURCE",
                              "stateful Copy proof validation failed", path, 1);
-            goto cleanup;
-        }
-        char *node_c = NULL;
-        size_t node_length = 0;
-        const NLCheckStatus array_status =
-            nl_checked_array4_c17(entry, &node_c, &node_length);
-        if (array_status == NL_CHECK_OK) {
-            result = fwrite(node_c, 1, node_length, output) == node_length &&
-                             fflush(output) == 0
-                         ? 0
-                         : report_error("V0-C-OUTPUT",
-                                        "failed to emit Checked-C", path, 1);
-            free(node_c);
-            goto cleanup;
-        }
-        if (array_status == NL_CHECK_OUT_OF_MEMORY ||
-            array_status == NL_CHECK_RESOURCE_LIMIT ||
-            array_status == NL_CHECK_INTERNAL_ERROR) {
-            result =
-                report_error("ARRAY4-C-RESOURCE",
-                             "speculative Array C17 emission failed", path, 1);
             goto cleanup;
         }
         goto copy_call;
