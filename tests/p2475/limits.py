@@ -5,6 +5,8 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 RUN = runpy.run_path(str(HERE / "run.py"))
@@ -95,12 +97,16 @@ def choice(count):
 
 def main(compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2475-limits-") as root:
-        work = Path(root)
+        work, mine = Path(root), turns()
 
         def positive(name, text):
+            if not mine():
+                return
             RUN["native"](work, compiler, host, sanitizer, name, text)
 
         def reject(name, text, code, category="precision"):
+            if not mine():
+                return
             path = work / f"{name}.nl"
             path.write_text(text)
             directory = work / f"{name}-outputs"

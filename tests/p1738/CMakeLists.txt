@@ -3,10 +3,10 @@ newlang_add_parts(4 p1738_guarded_scoped_helper_native.integration
     COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1738/run.py" "$<TARGET_FILE:newlangc>"
     "${p1738_sources}")
-add_test(NAME p1738_guarded_scoped_helper_rollback.unit COMMAND p1673_probe
+newlang_add_parts(3 p1738_guarded_scoped_helper_rollback.unit COMMAND p1673_probe
     guarded-byte-mode-helper-oom "${p1738_sources}/guarded-delegated-reversed.nl"
     unused)
-add_test(NAME p1764_caller_selected_writer_rollback.unit COMMAND p1673_probe
+newlang_add_parts(3 p1764_caller_selected_writer_rollback.unit COMMAND p1673_probe
     guarded-byte-mode-helper-oom "${p1738_sources}/split-queue-sibling-first.nl"
     unused)
 newlang_add_parts(3 p1769_direct_displaced_writer_rollback.unit COMMAND p1673_probe
@@ -38,7 +38,7 @@ newlang_add_parts(4 p1817_midpoint_rollback.unit COMMAND p1673_probe
     guarded-byte-sequential-writer-oom "${p1738_sources}/report-low.nl" unused)
 newlang_add_parts(3 p1822_saved_midpoint_rollback.unit COMMAND p1673_probe
     guarded-byte-sequential-writer-oom "${p1738_sources}/saved-report-low.nl" unused)
-newlang_add_parts(3 p1825_routed_report_rollback.unit COMMAND p1673_probe
+newlang_add_parts(4 p1825_routed_report_rollback.unit COMMAND p1673_probe
     guarded-byte-sequential-writer-oom "${p1738_sources}/payload-low.nl" unused)
 newlang_add_parts(4 p1829_saved_route_rollback.unit COMMAND p1673_probe
     guarded-byte-sequential-writer-oom "${p1738_sources}/saved-route-low-edited.nl" unused)

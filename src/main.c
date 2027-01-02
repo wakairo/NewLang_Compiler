@@ -7022,16 +7022,18 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
 
     if (export_name == NULL) {
-        bool sum = false, entry_point = false;
+        bool sum = false, entry_point = false, named = false;
         for (NLTypeId i = 1; i <= context->type_count; ++i)
             sum |= context->types[i - 1].name &&
                    nl_ordinary_copy_sum_type(context, i);
-        for (size_t i = 0; i < context->function_count; ++i)
-            entry_point |=
-                context->functions[i].body &&
-                strcmp(context->functions[i].name, "main") == 0 &&
-                !context->functions[i].count &&
-                context->functions[i].result == nl_semantic_unit_type(context);
+        for (size_t i = 0; i < context->function_count; ++i) {
+            const NLFunctionEntry *function = &context->functions[i];
+            if (!function->body || strcmp(function->name, "main") != 0)
+                continue;
+            named = true;
+            entry_point |= !function->count &&
+                           function->result == nl_semantic_unit_type(context);
+        }
         for (size_t i = 0; !check_only && i < context->function_count; ++i)
             if (context->functions[i].body &&
                 !strcmp(context->functions[i].name, "main") &&
@@ -7050,10 +7052,12 @@ static int compile_v0_reading(const char *path, bool check_only,
         }
         /* No body tells more about a main that is not there. */
         reading->defined = entry_point;
-        if (sum && !entry_point) {
-            result =
-                report_error("C17-ENTRY-SIGNATURE",
-                             "executable requires fn main() -> unit", path, 4);
+        if (!named || (sum && !entry_point)) {
+            result = report_error(
+                "C17-ENTRY-SIGNATURE",
+                "executable requires fn main() -> unit; --emit-c-library makes "
+                "a C library of export(c) functions",
+                path, 4);
             goto cleanup;
         }
     }

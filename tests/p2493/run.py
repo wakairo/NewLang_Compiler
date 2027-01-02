@@ -5,6 +5,8 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 RUN = runpy.run_path(str(HERE.parent / "p2475" / "run.py"))
@@ -169,12 +171,16 @@ fn number({SIGNATURE}, first: usize, second: usize) -> usize {{
 
 def main(part, compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2493-") as root:
-        work = Path(root)
+        work, mine = Path(root), turns()
 
         def positive(name, text):
+            if not mine():
+                return
             native(work, compiler, host, sanitizer, name, text)
 
         def reject(name, text, code, category=None):
+            if not mine():
+                return
             path = work / f"{name}.nl"
             path.write_text(text)
             directory = work / f"{name}-outputs"

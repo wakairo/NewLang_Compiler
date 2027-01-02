@@ -7,6 +7,9 @@ from tempfile import TemporaryDirectory
 
 from fixtures import controls, positives, variants
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1957" / "run.py"))
@@ -148,10 +151,10 @@ def verify(work, source, compiler, verdict=(0, 0, None)):
 
 def main(compiler, cc, sanitizer):
     with TemporaryDirectory(prefix="p2014-") as directory:
-        work = Path(directory)
+        work, mine = Path(directory), turns()
         for cases in (positives(), controls()):
             for name, source, oracle in cases:
-                if name in SHARED:
+                if name in SHARED or not mine():
                     continue
                 case = work / name
                 case.mkdir()
@@ -163,6 +166,8 @@ def main(compiler, cc, sanitizer):
                 native(case, cc, sanitizer, observed, wanted)
                 print(name, wanted.decode().strip().replace("\n", " -> "), flush=True)
         for name, source, verdict in variants():
+            if not mine():
+                continue
             case = work / name
             case.mkdir()
             raw = verify(case, source, compiler, verdict)

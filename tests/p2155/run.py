@@ -169,7 +169,7 @@ def main(compiler, owned, host, sanitizer):
             check = invoke(compiler, "--check", path)
             assert check.returncode == 0 and not (check.stdout or check.stderr), check
             no_entry = invoke(compiler, path)
-            assert no_entry.returncode == 3 and not no_entry.stdout, no_entry
+            assert no_entry.returncode == 4 and not no_entry.stdout, no_entry
 
         definitions = {name: (here / "source" / f"product-ptr-{name}.nl").read_text()
                        for name in ("result", "return")}

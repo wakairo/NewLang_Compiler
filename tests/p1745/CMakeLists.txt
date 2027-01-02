@@ -6,7 +6,7 @@ add_test(NAME p1745_direct_policy_writer_native.integration
 newlang_add_parts(3 p1745_direct_policy_writer_rollback.unit COMMAND p1673_probe
     guarded-byte-policy-writer-oom "${p1745_sources}/variant-overflow-fallback.nl"
     unused)
-add_test(NAME p1748_named_policy_writer_rollback.unit COMMAND p1673_probe
+newlang_add_parts(3 p1748_named_policy_writer_rollback.unit COMMAND p1673_probe
     guarded-byte-named-policy-writer-oom
     "${p1745_sources}/named-variant-overflow-fallback.nl"
     unused)
@@ -15,10 +15,10 @@ add_test(NAME p1749_scoped_writer_unit_rollback.unit COMMAND p1673_probe
 newlang_add_parts(3 p1749_named_writer_unit_rollback.unit COMMAND p1673_probe
     guarded-byte-named-policy-writer-oom
     "${p1745_sources}/named-unit-tail.nl" unused)
-add_test(NAME p1756_delegated_policy_rollback.unit COMMAND p1673_probe
+newlang_add_parts(3 p1756_delegated_policy_rollback.unit COMMAND p1673_probe
     guarded-byte-delegated-policy-writer-oom
     "${p1745_sources}/delegated-unit-tail.nl" unused)
-add_test(NAME p1760_sibling_first_rollback.unit COMMAND p1673_probe
+newlang_add_parts(3 p1760_sibling_first_rollback.unit COMMAND p1673_probe
     guarded-byte-named-policy-writer-oom
     "${p1745_sources}/queue-sibling-first.nl" unused)
 set_tests_properties(p1745_direct_policy_writer_native.integration

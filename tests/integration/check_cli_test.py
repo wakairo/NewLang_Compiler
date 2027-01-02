@@ -55,8 +55,8 @@ def main() -> None:
                 assert ordinary.returncode == 4 and not ordinary.stdout
                 assert b"[V1-BACKEND-UNSUPPORTED]" in ordinary.stderr
             elif name == "missing_main":  # A unit without an entry is checked, but is no program.
-                assert ordinary.returncode == 3 and not ordinary.stdout
-                assert b"[P3-UNKNOWN-CALLEE]" in ordinary.stderr
+                assert ordinary.returncode == 4 and not ordinary.stdout
+                assert b"[C17-ENTRY-SIGNATURE]" in ordinary.stderr
             elif name in ("u8", "node", "plus", "scalar_read"):
                 assert ordinary.returncode == 0 and not ordinary.stderr
                 assert b"int main(void)" in ordinary.stdout

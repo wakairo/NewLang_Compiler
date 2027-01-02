@@ -13,6 +13,8 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LOOPS = runpy.run_path(str(HERE.parent / "p2506" / "loops.py"))
@@ -225,11 +227,11 @@ def cases():
             for name, (body, code) in (*ONE_ARM.items(), ("many-facts", (MANY, ELEMENT)))]
 
 
-def main(compiler, host, sanitizer, part):
-    """Each part runs a third of the forms."""
+def main(compiler, host, sanitizer, third):
+    """Each test runs a third of the forms."""
     with TemporaryDirectory(prefix="p2525-relations-") as temporary:
         directory = Path(temporary)
-        for name, text, code in (case for form in cases()[int(part)::3] for case in form):
+        for name, text, code in (case for form in part(cases()[int(third)::3]) for case in form):
             path = directory / f"{name}.nl"
             path.write_text(text)
             if code is None:
