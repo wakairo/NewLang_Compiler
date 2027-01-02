@@ -44,6 +44,9 @@ typedef struct LoopControl {
      * received, and the variants that a sum in such a slot can have. */
     uint32_t replaced_owners;
     uint64_t replaced_tags[NL_CONTROL_MAX_SLOTS];
+    /* Of those slots, the ones that can get a pointer without the right to
+     * write. */
+    uint32_t readonly_owners;
     const NLCheckedFragment
         *replay_body; /* ordered control and generic C17 nodes */
     bool stuttering;  /* private whole-source relation, not generic closure */
@@ -18229,7 +18232,7 @@ static void other_root_precision(Check *check, NLSourceSpan span)
  * that correspond, where the Domain can be this one from outside. Its Copy
  * data is unknown apart from these contents. */
 static NLValueId issue_whole_owner(Check *check, NLTypeId type,
-                                   NLDomainId domain,
+                                   NLDomainId domain, bool writable,
                                    const CopyIncoming *contents,
                                    NLSourceSpan span)
 {
@@ -18240,8 +18243,9 @@ static NLValueId issue_whole_owner(Check *check, NLTypeId type,
                                                                     roles)
             ? c->types[c->types[type - 1].field_types[roles[0]] - 1].view.target
             : 0;
-    NLReferenceFacts link = {
-        .provenance = NL_PROVENANCE_VALID, .readable = true, .writable = true};
+    NLReferenceFacts link = {.provenance = NL_PROVENANCE_VALID,
+                             .readable = true,
+                             .writable = writable};
     NLValueId authority = 0, allocation;
     if (!target || !host(check, nl_allocated_prepare_layout(c, target), span) ||
         (!domain &&
@@ -18278,6 +18282,18 @@ static NLValueId issue_whole_owner(Check *check, NLTypeId type,
     return receive_aggregate_members(check, owner, span);
 }
 
+/* Whether the pointer of this owner gives no right to write its root. */
+static bool owner_readonly(const NLSemanticContext *c, NLValueId payload)
+{
+    size_t roles[3];
+    if (!payload)
+        return false;
+    const NLSemanticValueView owner = c->values[payload - 1];
+    return (nl_custody_owner_fields(c, owner.type, roles) ||
+            nl_shared_owner_fields(c, owner.type, roles)) &&
+           !c->values[owner.fields[roles[0]] - 1].reference.writable;
+}
+
 /* Give the owner in this parameter an identity of its own. Every iteration
  * assumes one whole owner that no other owner shares anything with, and the
  * contents that the entry and every Continue prove. */
@@ -18309,6 +18325,8 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
         goto done;
     }
     const uint64_t tags = loop->replaced_tags[slot] |= edge.tags;
+    if (owner_readonly(edge.checked, edge.payload))
+        loop->readonly_owners |= UINT32_C(1) << slot;
     size_t owned = 0;
     for (size_t v = 1; !product && v <= c->types[type - 1].view.variant_count;
          ++v)
@@ -18335,6 +18353,7 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
         payload = issue_whole_owner(
             check, carried,
             edge.payload && !edge.owner.authority ? edge.owner.domain : 0,
+            !(loop->readonly_owners & (UINT32_C(1) << slot)),
             edge.payload ? &contents : NULL, span);
         if (!payload)
             goto done;
@@ -18453,8 +18472,12 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
                 loop_precision(check, span);
             goto cleanup;
         }
-        if (edges[i].tags & ~loop->replaced_tags[i]) {
+        const uint32_t readonly =
+            owner_readonly(source, edges[i].payload) ? UINT32_C(1) << i : 0;
+        if (edges[i].tags & ~loop->replaced_tags[i] ||
+            readonly & ~loop->readonly_owners) {
             loop->replaced_tags[i] |= edges[i].tags;
+            loop->readonly_owners |= readonly;
             loop_precision(check, span);
             goto cleanup;
         }
@@ -18701,6 +18724,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
 check_body:
     loop.replay_body = NULL;
     const uint32_t replaced = loop.replaced_owners;
+    const uint32_t readonly = loop.readonly_owners;
     uint64_t replaced_tags[NL_CONTROL_MAX_SLOTS];
     memcpy(replaced_tags, loop.replaced_tags, sizeof(replaced_tags));
     const uint32_t widened_owners = previous ? loop.rebuilt_owners : 0;
@@ -18756,7 +18780,7 @@ check_body:
     if (received && body.status != NL_CHECK_OK &&
         body.status != NL_CHECK_OUT_OF_MEMORY &&
         body.status != NL_CHECK_RESOURCE_LIMIT &&
-        (loop.replaced_owners != replaced ||
+        (loop.replaced_owners != replaced || loop.readonly_owners != readonly ||
          memcmp(replaced_tags, loop.replaced_tags, sizeof(replaced_tags)))) {
         /* Start again from the entry, with identities for these parameters. */
         NLSemanticContext *entry = NULL;
@@ -19305,11 +19329,11 @@ static bool function_arm(Check *check, const NLSyntaxView *arm, NLValueId input,
             !forget_owner_package(c, payload))
             c->values[sum - 1].sum_payload = 0;
         nl_sem_end_value(c, sum);
-        payload =
-            payload_type == 0 ? 0
-            : nl_custody_owner_type(c, payload_type)
-                ? issue_whole_owner(check, payload_type, 0, NULL, arm->span)
-                : alternative_payload(check, sum, variant, arm->span);
+        payload = payload_type == 0 ? 0
+                  : nl_custody_owner_type(c, payload_type)
+                      ? issue_whole_owner(check, payload_type, 0, true, NULL,
+                                          arm->span)
+                      : alternative_payload(check, sum, variant, arm->span);
         if (check->status != NL_CHECK_OK)
             return false;
         sum = new_value(check,
