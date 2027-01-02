@@ -2753,6 +2753,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2557_owner_continue.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/owner_continue.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(p2688_part RANGE 1)
+        add_test(NAME p2688_heap_loops_${p2688_part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2688/run.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" ${p2688_part} 2)
+    endforeach()
     add_test(NAME p2657_rights.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2657/rights.py"
         "$<TARGET_FILE:newlangc>")

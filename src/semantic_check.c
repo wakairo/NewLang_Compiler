@@ -13292,11 +13292,16 @@ static bool edge_keeps(const NLSemanticContext *edge, size_t places,
     return false;
 }
 
-static bool owner_move_target(const NLOwnerMove *moves, size_t count,
+/* The edge hands this value on to the next iteration, or a struct that holds
+ * this heap array. */
+static bool owner_move_target(const NLSemanticContext *edge,
+                              const NLOwnerMove *moves, size_t count,
                               NLValueId value)
 {
     for (size_t i = 0; i < count; ++i)
-        if (moves[i].to == value)
+        if (moves[i].to == value ||
+            (edge->types[edge->values[value - 1].type - 1].view.owns_heap &&
+             edge_keeps(edge, 0, moves[i].to, value)))
             return true;
     return false;
 }
@@ -13333,7 +13338,8 @@ static bool ordinary_arm_post(const Check *check, const NLSemanticContext *edge,
     if (input && !matched_package(entry, input, 0, 0, consumed, 0))
         return false;
     for (size_t i = 0; i < move_count; ++i)
-        if (!matched_package(entry, moves[i].from, 0, 0, consumed, 0))
+        if (moves[i].from &&
+            !matched_package(entry, moves[i].from, 0, 0, consumed, 0))
             return false;
     /* A changed sum can hold another payload place in each world. It is one
      * unit of change, joined at its own place with everything it holds. */
@@ -13454,7 +13460,7 @@ static bool ordinary_arm_post(const Check *check, const NLSemanticContext *edge,
             !edge->types[edge->values[i].type - 1].view.is_discardable &&
             !(edge->types[edge->values[i].type - 1].view.owns_heap &&
               edge_keeps(edge, entry->place_count, result, i + 1)) &&
-            !owner_move_target(moves, move_count, i + 1) &&
+            !owner_move_target(edge, moves, move_count, i + 1) &&
             /* A field that changed leaves its owner in a new package at the
              * same place. */
             !(edge->values[i].owner_place &&
@@ -14510,6 +14516,21 @@ static bool kept_owner(const NLSemanticContext *before,
     return true;
 }
 
+/* An iteration can hold an owner from before the loop with other Copy data
+ * beside it. That is then another value, although it has the same ID. */
+static bool same_members(const NLSemanticContext *before,
+                         const NLSemanticContext *edge, NLValueId id)
+{
+    if (id > before->value_count)
+        return false;
+    const NLSemanticValueView x = before->values[id - 1],
+                              y = edge->values[id - 1];
+    for (size_t i = 0; i < x.field_count; ++i)
+        if (i >= y.field_count || x.fields[i] != y.fields[i])
+            return false;
+    return x.field_count == y.field_count;
+}
+
 /* The value from before the join that every edge gives back, which is then
  * the result. A sum with one known tag and nothing in it is the same value
  * wherever an edge wrote it. */
@@ -14519,8 +14540,11 @@ static NLValueId given_back(const NLSemanticContext *before,
 {
     NLValueId given = 0;
     for (size_t i = 0; i < count; ++i)
-        if (results[i].value <= before->value_count)
+        if (results[i].value <= before->value_count) {
+            if (!same_members(before, edges[i].checked, results[i].value))
+                return 0;
             given = results[i].value;
+        }
     for (size_t i = 0; given && i < count; ++i) {
         const NLSemanticValueView
             old = before->values[given - 1],
@@ -14775,7 +14799,9 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
         link.readable &= old.readable;
         link.writable &= old.writable;
         product = product ? product : edges[i].payload;
-        whole &= product == edges[i].payload;
+        whole &=
+            product == edges[i].payload &&
+            (!edges->before || same_members(edges->before, world, product));
         carried = value.type;
     }
     NLSemanticContext *const before = edges->before;
@@ -14806,7 +14832,7 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
         if (edges->changed &&
             !join_owner_contents(check, edges, count, link.place, span))
             return 0;
-        if (whole && product <= before->value_count) {
+        if (whole) {
             restore_owner_product(c, before, given ? given : product);
             return given ? (host(check, nl_raw_validate(c), span) ? given : 0)
                    : type != carried
@@ -17885,15 +17911,36 @@ enum {
     LOOP_FACT_PASSES = 8
 };
 
+/* A heap array, or a struct with one, in a parameter of a loop. */
+static bool heap_slot(const NLSemanticContext *c, NLTypeId type)
+{
+    return !c->types[type - 1].view.is_copy && nl_control_value_slot(c, type);
+}
+
+/* The loop takes each heap array that it starts with (section 27.5). */
+static void take_heap_operands(NLSemanticContext *c, const LoopControl *loop)
+{
+    for (size_t i = 0; i < loop->count; ++i)
+        if (heap_slot(c, loop->types[i]))
+            nl_sem_end_value(c, loop->slots[i]);
+}
+
+/* What an iteration keeps of a join. */
+typedef struct {
+    const NLSemanticContext *last; /* the iteration of the last pass */
+    NLValueId outer;               /* the last value from before the loop */
+    bool forget;                   /* keep no fact */
+    bool early;                    /* only the entry has been checked yet */
+} Settling;
+
 /* Keep in a joined package only the bounds that did not move since the last
  * pass. A bound that moved once would move again with the next iteration. */
 static void settle_package(NLSemanticContext *c, NLValueId id,
-                           const NLSemanticContext *last, NLValueId previous,
-                           bool forget)
+                           NLValueId previous, const Settling *how)
 {
     NLSemanticValueView *const value = &c->values[id - 1];
     const NLSemanticValueView *const old =
-        previous ? &last->values[previous - 1] : NULL;
+        previous ? &how->last->values[previous - 1] : NULL;
     value->scalar_known = false;
     value->scalar_value = 0;
     value->scalar_bounds.from = 0; /* an iteration can have another one */
@@ -17905,44 +17952,62 @@ static void settle_package(NLSemanticContext *c, NLValueId id,
             bounds->lower = all.lower;
         if (old && bounds->upper != old->scalar_bounds.upper)
             bounds->upper = all.upper;
-        if (forget ||
+        if (how->forget ||
             (bounds->lower == all.lower && bounds->upper == all.upper &&
              !bounds->excludes_zero && !bounds->excludes_ones))
             *bounds = (NLScalarBounds){0};
     }
+    /* A length from before the loop is not an iteration's. One that an
+     * iteration chose is often the same each time, so its least value can move
+     * once. */
+    if (value->length_value > how->outer) {
+        NLScalarBounds *const bounds =
+            &c->values[value->length_value - 1].scalar_bounds;
+        const NLScalarBounds joined = *bounds;
+        settle_package(c, value->length_value, old ? old->length_value : 0,
+                       how);
+        if (how->early && !how->forget && joined.present) {
+            const uint64_t upper =
+                bounds->present
+                    ? bounds->upper
+                    : nl_integer_type_range(
+                          checked_integer(
+                              c, c->values[value->length_value - 1].type))
+                          .upper;
+            *bounds = joined;
+            bounds->upper = upper;
+        }
+    }
     for (size_t i = 0; i < value->field_count; ++i)
-        settle_package(c, value->fields[i], last, old ? old->fields[i] : 0,
-                       forget);
+        settle_package(c, value->fields[i], old ? old->fields[i] : 0, how);
     if (value->sum_payload)
-        settle_package(c, value->sum_payload, last, old ? old->sum_payload : 0,
-                       forget);
-    if (forget) {
+        settle_package(c, value->sum_payload, old ? old->sum_payload : 0, how);
+    if (how->forget) {
         value->payload_bounds = NULL;
         value->absent_variants = 0;
     }
     for (size_t v = 1; v <= nl_sem_payload_count(value); ++v)
         if (value->payload_bounds[v - 1])
-            settle_package(c, value->payload_bounds[v - 1], last,
+            settle_package(c, value->payload_bounds[v - 1],
                            !old                ? 0
                            : old->variant == v ? old->sum_payload
                                                : nl_sem_payload_bounds(old, v),
-                           forget);
+                           how);
 }
 
 /* The same for what a place holds. What no edge changed is not an iteration's,
  * and has a value fact from before. */
 static void settle_place(NLSemanticContext *c, NLPlaceId id,
-                         const NLSemanticContext *last, NLValueFactId before,
-                         bool forget)
+                         NLValueFactId before, const Settling *how)
 {
     const NLSemanticPlaceView place = c->places[id - 1];
     if (place.current_fact <= before)
         return;
     for (size_t i = 0; i < place.fixed_field_count; ++i)
-        settle_place(c, place.fixed_fields[i], last, before, forget);
+        settle_place(c, place.fixed_fields[i], before, how);
     if (!place.fixed_field_count)
-        settle_package(c, place.current_value, last,
-                       last->places[id - 1].current_value, forget);
+        settle_package(c, place.current_value,
+                       how->last->places[id - 1].current_value, how);
 }
 
 /* Move a loose package into the value that was reserved for it. */
@@ -17960,30 +18025,38 @@ static void fill_reserved_value(NLSemanticContext *c, NLValueId reserved,
         (NLSemanticValueView){.type = value->type, .carrier = NL_CARRIER_ENDED};
 }
 
-/* A new iteration preserves the affine fields and their pointer witnesses.
- * Copy data needs fresh identities at every depth; facts of the entry belong
- * to the previous values, including scalars inside a Copy product. */
-static bool freshen_owner_copy_fields(Check *check, NLValueId owner,
-                                      NLSourceSpan span)
+/* An iteration takes of the Copy data beside the authorities of an owner what
+ * the entry and all Continues of the last pass prove, as of the contents of a
+ * place. The authorities and the pointer stay those of the entry. */
+static bool join_owner_copy_fields(Check *check, NLValueId owner,
+                                   CopyIncoming *incoming, size_t count,
+                                   const Settling *how, NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     const NLSemanticValueView old = c->values[owner - 1];
     NLValueId *const fields = draft_ids(check, old.field_count, span);
-    if (!fields)
+    CopyIncoming *const members =
+        join_room(check, count, sizeof(*members), span);
+    if (!fields || !members)
         return false;
     for (size_t i = 0; i < old.field_count; ++i) {
         const NLValueId member = old.fields[i];
-        const NLTypeId type = c->values[member - 1].type;
-        if (!nl_control_owner_copy_field(c, type)) {
-            fields[i] = member;
+        fields[i] = member;
+        if (!nl_control_owner_copy_field(c, c->values[member - 1].type))
             continue;
+        for (size_t edge = 0; edge < count; ++edge) {
+            const CopyIncoming in = incoming[edge];
+            members[edge] = (CopyIncoming){
+                in.world, in.world->values[in.value - 1].fields[i]};
         }
-        const NLValueId fresh = unknown_product_member(check, type, span, 0);
-        if (!fresh)
+        const NLValueId joined =
+            join_copy_packages(check, members, count, span);
+        if (!joined)
             return false;
-        c->values[fresh - 1].carrier = NL_CARRIER_AGGREGATE;
-        c->values[fresh - 1].aggregate_owner = owner;
-        fields[i] = fresh;
+        settle_package(c, joined, members[0].value, how);
+        c->values[joined - 1].carrier = NL_CARRIER_AGGREGATE;
+        c->values[joined - 1].aggregate_owner = owner;
+        fields[i] = joined;
         nl_sem_end_value(c, member);
     }
     return host(check, nl_sem_set_fields(c, owner, fields, old.field_count),
@@ -17998,7 +18071,8 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
                             char *const *names, const NLValueId *slots,
                             const NLSemanticContext *last,
                             const NLCheckedFragment *previous,
-                            const bool *changes, bool forget, NLSourceSpan span)
+                            const bool *changes, bool forget, bool early,
+                            NLSourceSpan span)
 {
     NLSemanticContext *const c = body->context;
     const NLSemanticContext *const entry =
@@ -18028,6 +18102,7 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
     /* Reserve the parameters first. Their values then follow the entry's in
      * the order of the slots, whatever their packages consist of. */
     const NLValueId first = c->value_count + 1;
+    const Settling how = {last, first - 1, forget, early};
     NLValueId values[NL_CONTROL_MAX_SLOTS];
     for (size_t i = 0; i < loop->count; ++i) {
         const NLTypeId type = loop->types[i];
@@ -18045,8 +18120,14 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
             return false;
         }
         values[i] =
-            carried ? new_value(body, (NLSemanticValueView){.type = type}, span)
-                    : slots[i];
+            carried
+                ? new_value(body,
+                            (NLSemanticValueView){
+                                .type = type,
+                                .length_value =
+                                    entry->values[slots[i] - 1].length_value},
+                            span)
+                : slots[i];
         if (!values[i])
             return false;
     }
@@ -18061,14 +18142,24 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
             join_copy_packages(body, incoming, count, span);
         if (!package)
             return false;
+        keep_common_length(body, package, incoming, count, entry->value_count,
+                           span);
         fill_reserved_value(c, values[i], package);
-        settle_package(c, values[i], last, last ? values[i] : 0, forget);
+        settle_package(c, values[i], last ? values[i] : 0, &how);
     }
-    if (previous)
-        for (size_t i = 0; i < loop->count; ++i)
-            if ((loop->rebuilt_owners & (UINT32_C(1) << i)) &&
-                !freshen_owner_copy_fields(body, slots[i], span))
-                return false;
+    for (size_t i = 0; previous && i < loop->count; ++i) {
+        if (!((loop->rebuilt_owners | loop->replaced_owners) &
+              (UINT32_C(1) << i)) ||
+            !nl_owner_product_type(c, loop->types[i]))
+            continue;
+        incoming[0] = (CopyIncoming){posts[0], slots[i]};
+        for (size_t edge = 1; edge < count; ++edge)
+            incoming[edge] =
+                (CopyIncoming){posts[edge], edges[edge]->values[i].value};
+        if (!join_owner_copy_fields(body, slots[i], incoming, count, &how,
+                                    span))
+            return false;
+    }
     for (size_t i = 0; i < loop->count; ++i) {
         NLSymbolId symbol = 0;
         if (!host(body,
@@ -18092,7 +18183,7 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         return false;
     for (size_t i = 0; i < loop->places; ++i)
         if (changes[i])
-            settle_place(c, i + 1, last, before, forget);
+            settle_place(c, i + 1, before, &how);
     return true;
 }
 
@@ -18110,7 +18201,14 @@ static bool continue_changes(const Check *check, const LoopControl *loop,
         NLOwnerMove moves[NL_CONTROL_MAX_SLOTS];
         size_t move_count = 0;
         for (size_t slot = 0; slot < loop->count; ++slot) {
-            if (!(loop->rebuilt_owners & (UINT32_C(1) << slot)))
+            if (heap_slot(check->context, loop->types[slot])) {
+                moves[move_count++] =
+                    (NLOwnerMove){.to = edge->values[slot].value};
+                continue;
+            }
+            if (!((loop->rebuilt_owners | loop->replaced_owners) &
+                  (UINT32_C(1) << slot)) ||
+                !nl_owner_product_type(check->context, loop->types[slot]))
                 continue;
             const NLOwnerMove move = {loop->slots[slot],
                                       edge->values[slot].value};
@@ -18306,6 +18404,7 @@ static void other_root_precision(Check *check, NLSourceSpan span)
 static NLValueId issue_whole_owner(Check *check, NLTypeId type,
                                    NLDomainId domain, bool writable,
                                    const CopyIncoming *contents,
+                                   const CopyIncoming *product,
                                    NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
@@ -18340,6 +18439,9 @@ static NLValueId issue_whole_owner(Check *check, NLTypeId type,
     owner.fields = fields;
     for (size_t i = 0; i < owner.field_count; ++i) {
         const NLTypeId member = c->types[type - 1].field_types[i];
+        const CopyIncoming known = {
+            product ? product->world : NULL,
+            product ? product->world->values[product->value - 1].fields[i] : 0};
         fields[i] = i == roles[1]   ? allocation
                     : i == roles[2] ? authority
                     : i == roles[0]
@@ -18347,7 +18449,8 @@ static NLValueId issue_whole_owner(Check *check, NLTypeId type,
                                     (NLSemanticValueView){.type = member,
                                                           .reference = link},
                                     span)
-                        : unknown_product_member(check, member, span, 0);
+                    : product ? join_copy_packages(check, &known, 1, span)
+                              : unknown_product_member(check, member, span, 0);
         if (!fields[i])
             return 0;
     }
@@ -18437,11 +18540,13 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
             edge.payload
                 ? edge.checked->places[edge.owner.root - 1].current_value
                 : 0};
+        const CopyIncoming whole = {edge.checked, edge.payload};
         payload = issue_whole_owner(
             check, carried,
             edge.payload && !edge.owner.authority ? edge.owner.domain : 0,
             !(loop->readonly_owners & (UINT32_C(1) << slot)),
-            edge.payload ? &contents : NULL, span);
+            edge.payload ? &contents : NULL,
+            product && edge.payload ? &whole : NULL, span);
         if (!payload)
             goto done;
     }
@@ -18540,6 +18645,8 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
     CustodyExit received[NL_CONTROL_MAX_SLOTS] = {{0}};
     bool holds[NL_CONTROL_MAX_SLOTS] = {false};
     bool same[NL_CONTROL_MAX_SLOTS] = {false};
+    /* The Copy data that goes with each owner to the next iteration. */
+    NLValueId *beside[NL_CONTROL_MAX_SLOTS] = {NULL};
     NLSemanticContext *source = NULL, *from = NULL, *world = NULL;
     bool done = false;
     if (!host(check, nl_sem_clone(check->context, &source), span) ||
@@ -18620,6 +18727,24 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
         }
     trial.context = world;
     for (size_t i = 0; i < loop->count; ++i) {
+        if (!(loop->replaced_owners & (UINT32_C(1) << i)) ||
+            !nl_owner_product_type(world, loop->types[i]))
+            continue;
+        const NLSemanticValueView handed = source->values[results[i].value - 1];
+        beside[i] = draft_ids(&trial, handed.field_count, span);
+        for (size_t j = 0; beside[i] && j < handed.field_count; ++j) {
+            const CopyIncoming known = {source, handed.fields[j]};
+            if (nl_control_owner_copy_field(
+                    world, source->values[known.value - 1].type) &&
+                !(beside[i][j] = join_copy_packages(&trial, &known, 1, span)))
+                beside[i] = NULL;
+        }
+        if (!beside[i]) {
+            inherit_check_diagnostic(check, &trial);
+            goto cleanup;
+        }
+    }
+    for (size_t i = 0; i < loop->count; ++i) {
         if (!holds[i] || same[i])
             continue;
         const NLPlaceId root = received[i].root;
@@ -18656,8 +18781,25 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
             value->reference_count = 0;
         }
     for (size_t i = 0; i < loop->count; ++i)
-        if (loop->replaced_owners & (UINT32_C(1) << i))
-            restore_owner_product(world, entry, loop->slots[i]);
+        if (loop->replaced_owners & (UINT32_C(1) << i)) {
+            const NLValueId owner = loop->slots[i];
+            restore_owner_product(world, entry, owner);
+            const NLSemanticValueView old = world->values[owner - 1];
+            for (size_t j = 0; beside[i] && j < old.field_count; ++j) {
+                if (!beside[i][j]) {
+                    beside[i][j] = old.fields[j];
+                    continue;
+                }
+                nl_sem_end_value(world, old.fields[j]);
+                world->values[beside[i][j] - 1].carrier = NL_CARRIER_AGGREGATE;
+                world->values[beside[i][j] - 1].aggregate_owner = owner;
+            }
+            if (beside[i] && !host(check,
+                                   nl_sem_set_fields(world, owner, beside[i],
+                                                     old.field_count),
+                                   span))
+                goto cleanup;
+        }
     NLCheckStatus status = nl_raw_validate(world);
     if (status == NL_CHECK_OK)
         status = nl_control_state_project(loop->entry, world, false, post);
@@ -18767,11 +18909,12 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         NLCheckedResult value = loop_operand(check, init, param->span, true);
         if (check->status != NL_CHECK_OK)
             goto cleanup;
-        if (check->context->types[value.type - 1].view.owns_heap) {
+        if (check->context->types[value.type - 1].view.owns_heap &&
+            !nl_control_value_slot(check->context, value.type)) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, param->span,
                  "HEAP-ARRAY-LOOP-PARAMETER",
-                 "a heap array stays outside the loop parameters; the loop can "
-                 "change it there with loan_write");
+                 "a loop parameter takes a heap array by itself or in a "
+                 "struct, and not in an Option or another sum");
             goto cleanup;
         }
         initials[i] = init;
@@ -18808,7 +18951,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
         goto cleanup;
     }
-    size_t passes = 0, moved = 0;
+    size_t passes = 0, moved = 0, rounds = 0;
     bool changes[NL_SEMANTIC_MAX_ENTRIES] = {false};
     const NLHCustodyMark mark = nl_h_custody_mark(check->artifact);
     const size_t allocations =
@@ -18818,8 +18961,14 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
              nl_custody_sum_type(c, loop.types[i])) &&
             !host(check, nl_sem_clone(c, &received), syntax->span))
             goto cleanup;
+    take_heap_operands(c, &loop);
+    /* Only the last pass says which conditions nothing gets past. */
+    NLUnenteredArms *const unentered = c->unentered;
+    const size_t told = unentered ? unentered->count : 0;
 check_body:
     loop.replay_body = NULL;
+    if (unentered)
+        unentered->count = told;
     const uint32_t replaced = loop.replaced_owners;
     const uint32_t readonly = loop.readonly_owners;
     uint64_t replaced_tags[NL_CONTROL_MAX_SLOTS];
@@ -18866,7 +19015,7 @@ check_body:
     const NLSemanticContext *settled =
         last ? nl_loop_header_iteration(last) : NULL;
     if (!enter_iteration(&body, &loop, names, slots, settled, previous, changes,
-                         forget, syntax->span) ||
+                         forget, rounds < 2, syntax->span) ||
         (loop.header && !host(&body,
                               nl_loop_header_open(loop.header, body.context,
                                                   previous ? changes : NULL),
@@ -18901,7 +19050,7 @@ check_body:
             slots[i] = loop.slots[i];
         }
         loop.places = c->place_count;
-        passes = moved = 0;
+        passes = moved = rounds = 0;
         forget = start_forgetting;
         memset(changes, 0, sizeof(changes));
         if (check->allocation_budget)
@@ -18914,6 +19063,7 @@ check_body:
                                                 &loop.header),
                   syntax->span))
             goto cleanup;
+        take_heap_operands(c, &loop);
         goto check_body;
     }
     if (ordinary_control && body.status != NL_CHECK_OUT_OF_MEMORY &&
@@ -18938,6 +19088,7 @@ check_body:
             if (checked) {
                 last = loop.header;
                 previous = body_artifact;
+                ++rounds;
             } else {
                 nl_loop_header_destroy(loop.header);
                 nl_h_custody_discard(check->artifact, body_artifact, &mark);
@@ -19010,7 +19161,7 @@ check_body:
         loop.header = NULL;
         nl_h_custody_discard(check->artifact, body_artifact, &mark);
         body_artifact = NULL;
-        passes = moved = 0;
+        passes = moved = rounds = 0;
         forget = start_forgetting;
         memset(changes, 0, sizeof(changes));
         if (check->allocation_budget)
@@ -19430,7 +19581,7 @@ static bool function_arm(Check *check, const NLSyntaxView *arm, NLValueId input,
         payload = payload_type == 0 ? 0
                   : nl_custody_owner_type(c, payload_type)
                       ? issue_whole_owner(check, payload_type, 0, true, NULL,
-                                          arm->span)
+                                          NULL, arm->span)
                       : alternative_payload(check, sum, variant, arm->span);
         if (check->status != NL_CHECK_OK)
             return false;

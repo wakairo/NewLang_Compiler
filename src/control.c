@@ -1085,12 +1085,23 @@ static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
             return false;
     return true;
 }
-/* A struct, a sum or a link is carried as one loose Copy package. */
+/* Nothing in the world names a value of this type, so each iteration has one of
+ * its own. An owner with a root, an Allocation or a Domain is not such a
+ * value. A heap array is: what there is to know of it goes with the value. */
+bool nl_control_value_slot(const NLSemanticContext *c, NLTypeId type)
+{
+    const NLSemanticTypeView view = c->types[type - 1].view;
+    return view.is_copy || (view.owns_heap && view.kind != NL_TYPE_SUM);
+}
+
+/* A struct, a sum, a heap array or a link is carried as one loose package. */
 bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
                                 NLValueId value)
 {
     return nl_ordinary_copy_loose_product(c, type, value) ||
            nl_ordinary_sum_package(c, type, value) ||
+           (nl_heap_array_type(c, type) &&
+            nl_ordinary_copy_package(c, type, value, 0, 0)) ||
            (value && value <= c->value_count &&
             c->values[value - 1].type == type &&
             nl_link_pointer_package(c, type, c->values[value - 1]));
@@ -1187,16 +1198,22 @@ static bool same_owner_root(const NLSemanticContext *a,
         first.placement.start != last.placement.start ||
         first.placement.length != last.placement.length)
         return false;
+    /* Without a Domain of its own, the product shares one from outside. */
+    const NLDomainId governor = first.governing_domain;
+    bool shared = governor <= a->domain_count && governor <= b->domain_count &&
+                  a->domains[governor - 1].live &&
+                  b->domains[governor - 1].live;
     bool domain = false, allocation = false;
     for (size_t i = 0; i < product.field_count; ++i) {
         const NLSemanticValueView member = a->values[product.fields[i] - 1];
+        shared &= member.type != nl_semantic_domain_type(a);
         domain |= member.type == nl_semantic_domain_type(a) &&
-                  member.domain == first.governing_domain;
+                  member.domain == governor;
         allocation |=
             a->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION &&
             member.allocation_region == first.placement.region;
     }
-    return domain && allocation;
+    return (domain || shared) && allocation;
 }
 
 static bool same_owner_authority(const NLSemanticContext *a,
@@ -1561,7 +1578,11 @@ static NLCheckStatus header_includes(const NLLoopHeader *h,
                             y = b->values[ids[i] - 1];
         if (x.type != y.type)
             return NL_CHECK_SEMANTIC_ERROR;
-        if (!a->types[x.type - 1].view.is_copy) {
+        if (!a->types[x.type - 1].view.is_copy &&
+            nl_control_value_slot(a, x.type)) {
+            if (h->iteration)
+                moves[move_count++] = (NLOwnerMove){h->slots[i], ids[i]};
+        } else if (!a->types[x.type - 1].view.is_copy) {
             if (h->slots[i] != ids[i] || ids[i] > o->values ||
                 !same_owner(a, b, ids[i], 0)) {
                 if (!h->iteration ||
@@ -1592,7 +1613,7 @@ static NLCheckStatus header_includes(const NLLoopHeader *h,
     }
     NLValueId assumed = o->values;
     for (size_t i = 0; i < count; ++i)
-        if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
+        if (nl_control_value_slot(a, a->values[h->slots[i] - 1].type) &&
             !package_includes(&at, ++assumed, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (!h->change_count && !move_count) {
@@ -1798,7 +1819,7 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
         if (carried_owner(entry, slot) ||
             nl_control_affine_sum_slot(entry, slot, header->slots[i]))
             continue;
-        if (!type.is_copy ||
+        if (!nl_control_value_slot(entry, slot) ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
              type.kind != NL_TYPE_BYTE && type.kind != NL_TYPE_ADDR &&
              type.kind != NL_TYPE_UNIT &&
