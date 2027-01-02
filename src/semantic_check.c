@@ -10466,13 +10466,14 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         }
         const bool fixed_child =
             place.parent_aggregate && ordinary_product_place(c, place);
-        if (!fixed_child && !lexical_scalar_root(c, place) &&
+        if (!fixed_child && !array_child_root(c, ref.place) &&
+            !lexical_scalar_root(c, place) &&
             !allocated_copy_root(caller, place) &&
             !symbolic_ref_formal(caller, actual->type, ref)) {
             fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
                  "P8-SCOPED-SCALAR-ACTUAL",
                  "cannot relate the scalar ref to an ordinary lexical "
-                 "root or Copy product field");
+                 "root, array element or Copy product field");
             return false;
         }
     }
