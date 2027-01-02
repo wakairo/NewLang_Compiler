@@ -2332,8 +2332,10 @@ static bool copy_call_selected_custody(const NLSemanticContext *c,
         const NLValueId payload = copy_call_carried_owner(post, given, roles);
         if (payload != given.value) {
             size_t variant = 0;
-            uint64_t tags = 0;
-            if (!nl_custody_sum_cases(post, given.value, &variant, &tags)) {
+            uint64_t tags = 0, owned = 0;
+            if (nl_custody_sum_cases(post, given.value, &owned, &tags)) {
+                tags |= owned;
+            } else {
                 if (!nl_ordinary_sum_package(post, chosen.type, given.value))
                     return false;
                 variant = post->values[given.value - 1].variant;
@@ -2347,11 +2349,12 @@ static bool copy_call_selected_custody(const NLSemanticContext *c,
                                      : nl_sem_absent_variant(&outcome, tag)))
                     return false;
             if (!payload) {
-                if (variant &&
-                    !nl_custody_copy_payload(
-                        post,
-                        c->types[chosen.type - 1].variant_types[variant - 1],
-                        post->values[given.value - 1].sum_payload))
+                if (owned ||
+                    (variant &&
+                     !nl_custody_copy_payload(
+                         post,
+                         c->types[chosen.type - 1].variant_types[variant - 1],
+                         post->values[given.value - 1].sum_payload)))
                     return false;
                 continue;
             }
@@ -2712,12 +2715,12 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
           nl_custody_sum_type(f->context, type)) ||
          (held_formal && (terminal->body->custody_cases &
                           nl_sem_variant_bit(match->variant))));
-    size_t owned = 0, entered = 0;
-    uint64_t empty = 0;
+    size_t entered = 0;
+    uint64_t owned = 0, empty = 0;
     const bool optional_custody =
         !borrowed && nl_custody_sum_cases(f->context, input->results[0].value,
                                           &owned, &empty);
-    const uint64_t possible = owned ? empty | nl_sem_variant_bit(owned) : empty;
+    const uint64_t possible = owned | empty;
     for (size_t tag = 1; tag <= sum->view.variant_count; ++tag)
         entered += (possible & nl_sem_variant_bit(tag)) != 0;
     if (optional_custody &&
@@ -2761,7 +2764,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             seen[root->variant - 1])
             return false;
         if (optional_custody) {
-            if (root->variant == owned && !root->symbol)
+            const bool holds = (owned & nl_sem_variant_bit(root->variant)) != 0;
+            if (holds && !root->symbol)
                 return false;
             if (owned &&
                 (custody_result
@@ -2775,7 +2779,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                                    value.sum_payload, arm,
                                                    root->terminates)))
                 return false;
-            if (root->variant != owned && root->symbol &&
+            if (!holds && root->symbol &&
                 !nl_custody_same_copy_payload(
                     f->context, nl_sem_payload_bounds(&value, root->variant),
                     arm->context, arm->result_match_payload,
@@ -2821,7 +2825,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                      : !copy_call_sum_value_binder(
                            arm, root->symbol, type,
                            value.variant == root->variant ||
-                                   (optional_custody && root->variant == owned)
+                                   (optional_custody &&
+                                    (owned & nl_sem_variant_bit(root->variant)))
                                ? value.sum_payload
                                : 0)))
                 return false;

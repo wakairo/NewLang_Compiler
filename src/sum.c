@@ -109,10 +109,11 @@ bool nl_custody_same_copy_payload(const NLSemanticContext *a, NLValueId left,
 }
 
 /* A whole optional owner carries its possible payload before the tag is
- * selected. It has no unconditional payload occurrence. Without a payload
- * only tags that own nothing are possible, and the owned variant is 0. */
+ * selected. It has no unconditional payload occurrence. Several tags can carry
+ * that one owner. Without a payload only tags that own nothing are possible,
+ * and no variant is owned. */
 bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
-                          size_t *owned_variant, uint64_t *other_variants)
+                          uint64_t *owned_variants, uint64_t *other_variants)
 {
     NLSemanticValueView value, payload;
     if (!nl_semantic_value_view(c, id, &value) || value.variant ||
@@ -129,8 +130,7 @@ bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
     if (!unknown_sum(carrier))
         return false;
     const NLTypeEntry *type = &c->types[value.type - 1];
-    size_t owned = 0;
-    uint64_t other = 0;
+    uint64_t owned = 0, other = 0;
     for (size_t i = 0; i < type->view.variant_count; ++i) {
         const NLValueId proof = nl_sem_payload_bounds(&value, i + 1);
         if (nl_sem_absent_variant(&value, i + 1)) {
@@ -139,40 +139,29 @@ bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
             continue;
         }
         const NLTypeId item = type->variant_types[i];
-        if (value.sum_payload && item == payload.type && !owned && !proof)
-            owned = i + 1;
+        if (value.sum_payload && item == payload.type && !proof)
+            owned |= nl_sem_variant_bit(i + 1);
         else if (nl_custody_copy_payload(c, item, proof) &&
                  (!proof || c->values[proof - 1].carrier == NL_CARRIER_ENDED))
             other |= nl_sem_variant_bit(i + 1);
         else
             return false;
     }
-    if (!other || (value.sum_payload ? !owned : !(other & (other - 1))))
+    const uint64_t possible = owned | other;
+    if (!(possible & (possible - 1)) || (value.sum_payload && !owned))
         return false;
-    if (owned_variant)
-        *owned_variant = owned;
+    if (owned_variants)
+        *owned_variants = owned;
     if (other_variants)
         *other_variants = other;
     return true;
 }
 
-bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
-                                size_t *owned_variant, size_t *other_variant)
+bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id)
 {
-    size_t owned;
-    uint64_t others;
-    if (!nl_custody_sum_cases(c, id, &owned, &others) || !owned ||
-        (others & (others - 1)))
-        return false;
-    if (owned_variant)
-        *owned_variant = owned;
-    if (other_variant) {
-        size_t other = 1;
-        while (others != nl_sem_variant_bit(other))
-            ++other;
-        *other_variant = other;
-    }
-    return true;
+    uint64_t owned, others;
+    return nl_custody_sum_cases(c, id, &owned, &others) && owned && others &&
+           !(owned & (owned - 1)) && !(others & (others - 1));
 }
 
 /* A transported package keeps exact live member ownership. Ended carriers
