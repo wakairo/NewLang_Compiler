@@ -226,6 +226,39 @@ ACCEPTED["a return in an arm that no run enters"] = program(
         f"fn early(p: ptr<Node>, m: {LINK}, c: bool, {READ}) -> unit {{ let w = ref_from_ptr(write, p, d); "
         f"store(w@next, {LINK}::Some(p)); match read(w@next) {{ None => {{ match m {{ None => {{ unit }}, "
         "Some(z) => { if (c) { return unit; } else { unit }; unit }, }; unit }, Some(z) => { unit }, }; unit }\n"))
+# The same walk, where that arm takes one of two links. The C of it came out for no such call.
+TAKEN = HEAD + AT + f"""fn late(q: ptr<Node>, m: {LINK}, {READ}) -> unit {{
+    match m {{
+        None => {{
+            match {{ let r = ref_from_ptr(read, q, d); read(r@next) }} {{
+                None => {{ unit }}, Some(z) => {{ unit }},
+            }}; unit
+        }},
+        Some(z) => {{ let w = ref_from_ptr(write, z, d); unit }},
+    }}; unit
+}}
+fn put(p: ptr<Node>, m: {LINK}, c: bool, {READ}) -> unit {{
+    if (c) {{ unit }} else {{ let w = ref_from_ptr(write, p, d); let o = replace(w@next, m); unit }}; unit
+}}
+"""
+
+
+def node(name, last, rest, to=NONE):
+    """A root, or the end of those before it."""
+    return (f"match try_allocate_one<Node>() {{ None => {{ {last} unit }}, Some(g) => {{ "
+            "let OneBacking { allocation: o%s, raw: r } = g; let e = into_slot<Node>(r); " % name
+            + f"let {name} = {under(f'initialize(e, Node {{ a: usize(0), next: {to} }}, s)')}; {rest} }}, }}")
+
+
+LIBRARY = TAKEN + "export(c) fn go() -> unit { let d1 = lifetime_domain(); " + node("x", "", node(
+    "y", release("x"), node("z", release("x") + release("y"), (
+        f"let m = if (false) {{ {LINK}::Some(z) }} else {{ {NONE} }}; "
+        + under(f"late(x, {LINK}::Some(x), s)") + "; " + under("put(y, m, false, s)") + "; "
+        + under(f"late(y, {LINK}::Some(x), s)") + "; let v = match "
+        + under("let r = ref_from_ptr(read, x, s); read(r@next)")
+        + f" {{ None => {{ usize(0) }}, Some(h) => {{ {under('at(h, s)')} }}, }}; "
+        + release("x") + release("y") + release("z"))), f"{LINK}::Some(x)")) + (
+            "; finalize_domain(d1) }\nfn main() -> unit { unit }\n")
 # These premises are of a function that receives a pointer to follow, or a Domain. C has neither to hand on.
 BYTES = """export(c) fn count(nonnull s: span<read,byte>) -> usize { len(s) }
 export(c) fn write(nonnull s: ref<write,byte>) -> unit { store(s, byte(u8(1))) }
@@ -254,6 +287,10 @@ if __name__ == "__main__":
             for name, (text, code) in REFUSED.items():
                 checked = compile_(newlangc, text, "--check")
                 assert checked.returncode == 3 and f"[{code}]" in checked.stderr, (name, checked)
+            made = compile_(newlangc, LIBRARY, "--emit-c-library", str(generated.with_suffix("")))
+            assert made.returncode == 0, made.stderr
+            subprocess.run([cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-c", str(generated), "-o", str(native)],
+                           check=True)
         told = compile_(compilers[0], ALL + BOTH + BYTES + "fn main() -> unit { unit }\n", "--audit-summaries")
         shown = {x["function"]: x["shown"] for x in map(json.loads, told.stdout.splitlines()) if "function" in x}
         assert shown == dict.fromkeys(("main", "count", "write"), False) | dict.fromkeys(

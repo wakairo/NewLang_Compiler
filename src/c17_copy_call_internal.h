@@ -1013,6 +1013,20 @@ static bool copy_call_reference_copy(NLSemanticValueView original,
     return nl_node_value_same(original, copy);
 }
 
+/* The link that an arm takes. An arm that no execution enters may have given it
+ * a root to lead to. */
+static bool copy_call_arm_link(const NLSemanticContext *c,
+                               NLSemanticValueView original,
+                               NLSemanticValueView copy)
+{
+    NLSemanticPlaceView root;
+    if (original.reference.provenance == NL_PROVENANCE_UNKNOWN &&
+        nl_semantic_place_view(c, copy.reference.place, &root) &&
+        root.unreached)
+        copy.reference = original.reference;
+    return copy_call_reference_copy(original, copy);
+}
+
 /* What CHECK binds for a span that the caller passes. */
 static bool copy_call_formal_span(const NLSemanticContext *c,
                                   NLSemanticValueView given,
@@ -2852,7 +2866,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                                &binding) ||
                      !nl_semantic_value_view(arm->context, binding.value,
                                              &used) ||
-                     !copy_call_reference_copy(assumed, used)))
+                     !copy_call_arm_link(arm->context, assumed, used)))
                     return false;
             }
             if (borrowed)
