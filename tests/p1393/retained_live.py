@@ -210,7 +210,6 @@ def exercise(root, compiler, owned, target, shared_writer, host, sanitizer):
     cases = list(negative_sources(source_text))
     ordinary = ORDINARY
     if shared_writer:
-        run(root, "shared-writer.owned", [owned, target, "--shared-writer"], 0)
         renamed = root / "renamed-helper.nl"
         renamed.write_text(source_text.replace("replace_cached_tail", "update_cache")
                            .replace("(head: ref<write, Node>, tail: ptr<Node>)",
@@ -218,7 +217,6 @@ def exercise(root, compiler, owned, target, shared_writer, host, sanitizer):
                            .replace("replace(head@prev, Option<ptr<Node>>::Some(tail))",
                                     "replace(entry@prev, Option<ptr<Node>>::Some(new_tail))"))
         run(root, "renamed-helper.check", [compiler, "--check", renamed], 0)
-        run(root, "renamed-helper.owned", [owned, renamed, "--shared-writer"], 0)
         changes = list(shared_writer_negatives(source_text))
         ordinary = ordinary | dict.fromkeys(name for name, _, _ in changes)
         cases.extend(changes)

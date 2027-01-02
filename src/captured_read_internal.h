@@ -14,8 +14,4 @@ struct NLCapturedReads {
     ReadEvent events[2]; /* one read, then its exhaustive Copy match */
     size_t count;
 };
-
-bool nl_five_tail_writer_signature(const NLSemanticContext *, const NLTypeId *,
-                                   size_t, NLTypeId);
-
 #endif

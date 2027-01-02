@@ -1,6 +1,9 @@
 #ifndef NEWLANG_TEST_NODE_CHECKED_H
 #define NEWLANG_TEST_NODE_CHECKED_H
 #include "semantic_check.h"
+#ifdef NEWLANG_TEST_ORDINARY
+#include "ordinary_reading.h"
+#endif
 /* Test-owned actual-source → registered unit → actual main() artifact. No
  * seed, prelude, semantic fixture value or host-created pointer/topology. */
 typedef struct {
@@ -24,6 +27,9 @@ static inline bool node_checked_load(const char *path, TestNode *out)
     CHECK(nl_parser_create(source, &parser) == NL_PARSE_OK);
     CHECK(nl_parser_parse_function_unit(parser, &unit, NULL) == NL_PARSE_OK);
     CHECK(nl_semantic_create(&out->context) == NL_CHECK_OK);
+#ifdef NEWLANG_TEST_ORDINARY
+    ordinary_reading(out->context, unit);
+#endif
     const NLSyntaxTree *inputs[] = {unit};
     CHECK(nl_semantic_register_function_unit(out->context, inputs, 1, NULL) ==
           NL_CHECK_OK);

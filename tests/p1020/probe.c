@@ -141,10 +141,6 @@ static bool p1020_negative(const char *path)
     CHECK(p1020_failed(&a, &x, "current-result"));
     fn->result = result;
     RESTORED();
-    fn->owner_receiver = true;
-    CHECK(p1020_failed(&a, &x, "current-owner-kind"));
-    fn->owner_receiver = false;
-    RESTORED();
     const NLSemanticContext *caller_world = x.caller->context;
     x.caller->context = b.context;
     CHECK(p1020_failed(&a, &x, "foreign-current-caller-world"));

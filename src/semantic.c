@@ -1414,11 +1414,9 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
         return NL_CHECK_SEMANTIC_ERROR;
     const bool relay =
         body && nl_transport_relay_signature(c, parameters, count, result);
-    const bool choice =
-        body && nl_owner_choice_signature(c, parameters, count, result);
     if ((c->types[result - 1].view.field_count != 0 ||
          c->types[result - 1].view.kind == NL_TYPE_ARRAY) &&
-        !relay && !choice &&
+        !relay &&
         (!body || (!nl_ordinary_copy_product_type(c, result) &&
                    !nl_owner_product_type(c, result) &&
                    !nl_fixed_array_type(c, result)))) {

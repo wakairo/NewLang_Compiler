@@ -177,7 +177,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(NLCheckedKind, fn, kind, NL_CHECKED_REPLACE);
     MUTATE(bool, fn, caller_effects, true);
     MUTATE(bool, fn, hidden_dependencies, true);
-    MUTATE(bool, fn, owner_receiver, true);
     MUTATE(size_t, fn, count, 1);
     MUTATE(NLSyntaxTree *, fn->body, syntax, b.tree);
     MUTATE(NLSource *, fn->body, source, b.spelling);

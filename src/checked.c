@@ -155,8 +155,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             fragment->destroy_field_changes(fragment);
         if (fragment->destroy_captured_closure != NULL)
             fragment->destroy_captured_closure(fragment->captured_closure);
-        if (fragment->destroy_owner_entry != NULL)
-            fragment->destroy_owner_entry(fragment->owner_entry);
         if (fragment->destroy_captured_post != NULL)
             fragment->destroy_captured_post(fragment->captured_post);
         nl_control_quantity_return_receipt_destroy(fragment);
@@ -185,14 +183,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         free(fragment->issued);
         free(fragment);
     }
-}
-
-const NLSemanticContext *nl_checked_owner_entry(const NLCheckedFragment *f,
-                                                NLCheckedNodeId call)
-{
-    return f != NULL && call != 0 && f->owner_entry_call == call
-               ? f->owner_entry
-               : NULL;
 }
 
 NLCheckedNodeId nl_checked_root(const NLCheckedFragment *fragment)

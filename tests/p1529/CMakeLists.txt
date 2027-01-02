@@ -1,4 +1,5 @@
 add_executable(p1529_public_owned tests/p1529/public_owned.c)
+target_include_directories(p1529_public_owned PRIVATE src)
 target_link_libraries(p1529_public_owned PRIVATE newlang_semantic newlang_parser)
 add_executable(p1529_consumer tests/p1529/consumer.c)
 target_include_directories(p1529_consumer PRIVATE src)

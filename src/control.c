@@ -782,9 +782,9 @@ static bool quantity_return_signature(const NLCheckedFragment *body,
     if (fn->kind != NL_CHECKED_REGISTERED_CALL || fn->count != 2 ||
         !fn->parameters || fn->parameters[0] != usize ||
         fn->parameters[1] != boolean || fn->result != usize ||
-        fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
-        !fn->body || body->body_owner != fn->body ||
-        body->source != fn->body->source || !body->context)
+        fn->caller_effects || fn->hidden_dependencies || !fn->body ||
+        body->body_owner != fn->body || body->source != fn->body->source ||
+        !body->context)
         return false;
     *out = fn;
     return true;

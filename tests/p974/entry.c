@@ -39,7 +39,7 @@ static bool probe(const char *path, bool unit)
         parameters; /* Equal signature values do not mint a plan. */
     CHECK(p974_validate(&o, unit, true));
     *fn = saved;
-    for (unsigned fault = 0; fault < 16; ++fault) {
+    for (unsigned fault = 0; fault < 15; ++fault) {
         switch (fault) {
         case 0:
             fn->body = (NLFunctionBody *)foreign.body->body_owner;
@@ -61,35 +61,32 @@ static bool probe(const char *path, bool unit)
             fn->hidden_dependencies = !saved.hidden_dependencies;
             break;
         case 6:
-            fn->owner_receiver = !saved.owner_receiver;
-            break;
-        case 7:
             fn->count = 1;
             break;
-        case 8:
+        case 7:
             fn->parameters = NULL;
             break;
-        case 9:
+        case 8:
             parameters[1] = nl_semantic_unit_type(current);
             fn->parameters = parameters;
             break;
-        case 10:
+        case 9:
             o.caller->context = same_plan.caller->context;
             break;
-        case 11:
+        case 10:
             o.caller->source = foreign.caller->source;
+            break;
+        case 11:
+            current->functions = NULL;
             break;
         case 12:
             current->functions = NULL;
+            current->function_count = 0;
             break;
         case 13:
-            current->functions = NULL;
             current->function_count = 0;
             break;
         case 14:
-            current->function_count = 0;
-            break;
-        case 15:
             current->function_count = call->function - 1;
             break;
         }

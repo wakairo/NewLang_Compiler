@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef NEWLANG_TEST_ORDINARY
+#include "../support/ordinary_reading.h"
+#endif
 
 #define CHECK(x)                                                               \
     do {                                                                       \
@@ -80,6 +83,9 @@ static bool load(const char *path, Program *p)
     CHECK(nl_parser_parse_function_unit(p->parser, &p->unit, NULL) ==
           NL_PARSE_OK);
     CHECK(nl_semantic_create(&p->context) == NL_CHECK_OK);
+#ifdef NEWLANG_TEST_ORDINARY
+    ordinary_reading(p->context, p->unit);
+#endif
     CHECK(nl_source_create("main()", 6, "p1463-actual", &p->call_source) ==
           NL_SOURCE_OK);
     CHECK(nl_parser_create(p->call_source, &p->call_parser) == NL_PARSE_OK);

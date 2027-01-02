@@ -7,8 +7,7 @@
  * child attachments borrow it. Pending edges do not own their endpoints. */
 typedef enum {
     NL_CUSTODY_ARM,
-    NL_CUSTODY_BODY,
-    NL_CUSTODY_OWNER_ALTERNATE
+    NL_CUSTODY_BODY
 } NLCustodyRole;
 NLCheckStatus nl_h_custody_attach(NLCheckedFragment *parent,
                                   NLCheckedFragment *child);
@@ -26,14 +25,6 @@ typedef struct {
 NLHCustodyMark nl_h_custody_mark(const NLCheckedFragment *parent);
 void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
                           const NLHCustodyMark *);
-/* Two CHECK replays of one issued allocation success. The alternate owns a
- * distinct world and borrows the already issued original grants. */
-const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);
-/* A checked owner IF already validated the chosen arm through its
- * caller-specific replay. Do not also collect its original branch exits. */
-NLCheckStatus nl_h_owner_note_replay(NLCheckedFragment *, NLCheckedNodeId,
-                                     size_t arm, NLCheckedNodeId body);
-bool nl_h_owner_has_replay(const NLCheckedFragment *, NLCheckedNodeId);
 /* CHECK-only result lineage. Seal records the actual call plus its complete
  * owned callee subtree before publication. Validation authenticates those
  * issued bytes; it never mints a value, owner, or source permission. A ptr IF

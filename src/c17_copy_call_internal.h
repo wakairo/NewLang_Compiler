@@ -2083,8 +2083,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *f = frame->fragment;
     const NLSemanticContext *c = f->context;
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
-    if (!call->body_backed || call->owner_call.definition.definition_checked ||
-        !call->function || call->function > c->function_count)
+    if (!call->body_backed || !call->function ||
+        call->function > c->function_count)
         return false;
     const NLFunctionEntry *decl = &c->functions[call->function - 1];
     const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
@@ -2111,7 +2111,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         decl->count > NL_SEMANTIC_MAX_PARAMETERS ||
         (decl->count && !decl->parameters) || decl->result != call->type ||
         decl->caller_effects || decl->hidden_dependencies ||
-        decl->owner_receiver || !predicate_name(f, call->name, decl->name))
+        !predicate_name(f, call->name, decl->name))
         return false;
 
     const NLSymbolId first = nl_h_custody_exact_formals(f, id);

@@ -1,4 +1,5 @@
 add_executable(p1517_public_owned tests/p1517/public_owned.c)
+target_include_directories(p1517_public_owned PRIVATE src)
 target_link_libraries(p1517_public_owned PRIVATE newlang_semantic newlang_parser)
 add_executable(p1517_safety tests/p1517/safety.c)
 target_include_directories(p1517_safety PRIVATE src)

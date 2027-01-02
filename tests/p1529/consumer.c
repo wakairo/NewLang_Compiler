@@ -1,5 +1,7 @@
 /* Reuse P's source loader and host wrappers; no new proof or fault engine. */
+#define NEWLANG_TEST_ORDINARY
 #include "../p1463/program.h"
+#include "../support/owner_call.h"
 
 static NLCheckedNodeView *prefix_read, *terminal;
 static void locate(NLCheckedFragment *f)
@@ -8,8 +10,13 @@ static void locate(NLCheckedFragment *f)
         NLCheckedNodeView *n = &f->nodes[i - 1];
         if (!prefix_read && n->kind == NL_CHECKED_FIELD_READ)
             prefix_read = n;
-        if (n->owner_call.entry_proved)
-            terminal = n;
+        if (owner_call(f, i).present) {
+            const NLCheckedNodeView *pointer =
+                nl_checked_node_view(f, n->first_argument);
+            const NLCheckedNodeView *allocation =
+                nl_checked_node_view(f, pointer->next_argument);
+            terminal = &f->nodes[allocation->next_argument - 1];
+        }
         NLCheckedFragment *body =
             (NLCheckedFragment *)nl_checked_call_body(f, i);
         if (body)
@@ -41,7 +48,7 @@ static bool attacks(const char *path)
     p.artifact->h_origin = origin;
     CHECK(bad && proved(&p));
     saved = *terminal;
-    terminal->owner_call.domain = 0;
+    terminal->results[0].value = 0;
     bad = refused(&p, "terminal original Domain");
     *terminal = saved;
     CHECK(bad && proved(&p));

@@ -77,7 +77,7 @@ static bool cycle_signature(const NLSemanticContext *c,
         if (!cycle_data(c, function->parameters[i]) &&
             !cycle_range(c, function->parameters[i]))
             return false;
-    return !function->owner_receiver && cycle_data(c, function->result);
+    return cycle_data(c, function->result);
 }
 
 /* Where one parameter lies inside what another one names. */
