@@ -804,6 +804,7 @@ NLCheckStatus nl_sem_new_value(NLSemanticContext *c, NLSemanticValueView value,
     value.owner_place = 0;
     value.aggregate_owner = 0;
     value.sum_owner = 0;
+    value.entry_name = 0;
     status = nl_list_ids(c, value.fields, value.field_count, &value.fields);
     if (status == NL_CHECK_OK)
         status = nl_list_references(c, value.references, value.reference_count,

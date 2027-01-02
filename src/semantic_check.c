@@ -19,6 +19,7 @@
 #include "numeric_conversion_internal.h"
 #include "ordinary_control_internal.h"
 #include "ordinary_integer_internal.h"
+#include "premise_door_internal.h"
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
@@ -1244,6 +1245,27 @@ typedef enum {
 
 /* Tells an audit of the summaries what an operation does (section 13.5b). */
 static void note_effect(Check *, NLPlaceId, EffectKind);
+/* entry_premise_internal.h: what a definition takes for granted. */
+static void premise_root(const NLSemanticContext *, NLPlaceId, NLDomainId,
+                         size_t door);
+static void premise_alone(const NLSemanticContext *, NLDomainId, NLPlaceId but,
+                          size_t door);
+static void premise_quiet(const NLSemanticContext *, NLDomainId);
+static void premise_link(NLSemanticContext *, NLValueId, NLDomainId, bool,
+                         NLPlaceId);
+static void premise_backs(const NLSemanticContext *, NLValueId,
+                          NLBackingRegionId);
+static void premise_size(NLSemanticContext *, NLValueId, size_t, size_t);
+static size_t premise_variant(NLSemanticContext *, size_t, size_t, NLTypeId);
+static void premise_unnamed(const NLSemanticContext *, size_t door,
+                            const char *);
+static void premise_promise(const NLSemanticContext *, size_t door,
+                            const char *);
+static void premise_relies(const NLSemanticContext *, size_t function);
+static bool premise_loose(const NLSemanticContext *, const char *);
+static bool premise_own(const NLSemanticContext *, const char *);
+static bool premises_unreached(const NLSemanticContext *, bool);
+static bool premises_need_body(const NLSemanticContext *, size_t function);
 static void note_unnamed_effect(Check *);
 
 /* Ordinary observation leaves the current occurrence intact. Change and
@@ -1657,12 +1679,27 @@ static bool symbolic_owner_pointer(const Check *check,
 
 /* The first use of a symbolic root shows which Domain formal governs it. Its
  * fields live and end with the root. */
-static void govern_symbolic_root(NLSemanticContext *c, NLPlaceId place,
-                                 NLDomainId domain)
+static void govern_parts(NLSemanticContext *c, NLPlaceId place,
+                         NLDomainId domain)
 {
     c->places[place - 1].governing_domain = domain;
     for (size_t i = 0; i < c->places[place - 1].fixed_field_count; ++i)
-        govern_symbolic_root(c, c->places[place - 1].fixed_fields[i], domain);
+        govern_parts(c, c->places[place - 1].fixed_fields[i], domain);
+}
+
+static void govern_symbolic_root(NLSemanticContext *c, NLPlaceId place,
+                                 NLDomainId domain)
+{
+    govern_parts(c, place, domain);
+    premise_root(c, place, domain, DOOR_GOVERNOR);
+}
+
+/* The Allocation that a definition received is the one of this backing. */
+static void back_allocation(NLSemanticContext *c, NLValueId allocation,
+                            NLBackingRegionId region)
+{
+    c->values[allocation - 1].allocation_region = region;
+    premise_backs(c, allocation, region);
 }
 
 static void learn_governor(Check *check, NLPlaceId root, NLDomainId domain)
@@ -1711,7 +1748,7 @@ static bool custody_model_payload(Check *definition, NLValueId payload,
     if (!host(definition, nl_raw_model_definition_root(c, root), span))
         return false;
     const NLBackingRegionId region = c->places[root - 1].placement.region;
-    c->values[allocation - 1].allocation_region = region;
+    back_allocation(c, allocation, region);
     nl_sem_end_value(c, c->regions[region - 1].definition_allocation);
     return true;
 }
@@ -1728,7 +1765,7 @@ static void match_definition_allocation(Check *check, NLValueId allocation,
         return;
     const NLValueId model = c->regions[region - 1].definition_allocation;
     if (model && c->values[model - 1].carrier == NL_CARRIER_LOOSE) {
-        c->values[allocation - 1].allocation_region = region;
+        back_allocation(c, allocation, region);
         nl_sem_end_value(c, model);
     }
 }
@@ -2053,10 +2090,11 @@ static bool custody_received_whole(const Check *function,
             return false;
     NLCheckDiagnostic unused;
     return members[1] <= function->function_value_prefix &&
-           (function->definition ||
-            nl_owner_package_relations(c, members, target, payload,
+           (nl_owner_package_relations(c, members, target, payload,
                                        (NLSourceSpan){0},
-                                       &unused) == NL_CHECK_OK);
+                                       &unused) == NL_CHECK_OK ||
+            (function->definition &&
+             premise_loose(c, "an owner that is returned is whole")));
 }
 
 static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
@@ -2797,7 +2835,8 @@ static bool selected_point(Check *check, NLCheckedNodeId reference,
         for (size_t i = 0; check->definition && i < count; ++i)
             point->bounded |=
                 c->bindings[check->function_binding_floor + i].view.value ==
-                point->given;
+                    point->given &&
+                premise_own(c, "an index that a parameter gives");
         return true;
     }
     NLCheckedNodeId actual =
@@ -3191,6 +3230,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                 return false;
             }
             c->domains[domain - 1].live = false;
+            if (check->definition && domain <= check->symbolic_domains)
+                premise_alone(c, domain, 0, DOOR_FINALIZE);
         }
     } else if (kind == NL_CHECKED_PTR_FROM_REF) {
         const NLValueId value = one_result(check, args[0]);
@@ -3404,6 +3445,9 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             if (!host(check, nl_raw_model_definition_root(c, place), span))
                 return false;
         }
+        if (check->definition && place <= check->symbolic_owner_places)
+            premise_root(c, place, c->places[place - 1].governing_domain,
+                         DOOR_END);
         const NLSemanticPlaceView old = c->places[place - 1];
         operation.lifetime_place = place;
         operation.lifetime_incarnation = old.incarnation;
@@ -4010,8 +4054,11 @@ static bool descriptor_selector_invocation(const Check *check)
                                            &entry, &site))
         return false;
     const Check *caller = check->caller;
-    if (!caller)
+    if (!caller) {
+        premise_unnamed(check->context, DOOR_ROUTE,
+                        "a selector of descriptors");
         return check->definition;
+    }
     const NLCheckedNodeView *call =
         nl_checked_node_view(caller->artifact, check->body_call);
     return caller->body_function == entry && !caller->in_source_loan &&
@@ -4530,6 +4577,13 @@ static NLCheckedNodeId core_assertion(Check *check, const NLSyntaxView *syntax)
         return 0;
     }
     end_temporary(check, condition->results[0].value);
+    const NLFunctionBody *const body =
+        check->body_function
+            ? nl_summary_body(check->context, check->body_function)
+            : NULL;
+    /* What a summary tells was proved where its definition was checked. */
+    if (!body || body->source != check->source)
+        premise_promise(check->context, DOOR_ASSERT, "an assert");
     return add(check, (NLCheckedNodeView){
                           .kind = NL_CHECKED_ASSERT,
                           .span = syntax->span,
@@ -7146,7 +7200,8 @@ static bool scoped_array(Check *check, NLValueId value, bool full,
     if ((!field && (!root.independent_root || root.parent_aggregate)) ||
         root.parent_sum ||
         (!field && !root.implicit_local && !root.placement.region &&
-         !(check->definition && formal)))
+         !(check->definition && formal &&
+           premise_loose(c, "an Array is whole"))))
         return host(check, NL_CHECK_INTERNAL_ERROR, span);
     return true;
 }
@@ -7483,6 +7538,7 @@ static bool foreign_arguments_apart(Check *check, NLCheckedNodeId call,
                                     const NLCheckedNodeId *arguments)
 {
     const NLSemanticContext *const c = check->context;
+    premise_promise(c, DOOR_C, "what a function of C does");
     ForeignRange ranges[NL_SEMANTIC_MAX_PARAMETERS] = {{0}};
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView *const a = view(check, arguments[i]);
@@ -10637,6 +10693,7 @@ static bool lent_data(const NLSemanticContext *c, NLTypeId type, size_t depth)
 static bool paths_may_differ(NLCheckStatus, const NLCheckDiagnostic *);
 #include "function_summary_internal.h"
 #include "told_call_internal.h"
+#include "weakened_entry_internal.h"
 
 typedef struct {
     const NLSemanticContext *c;
@@ -11120,7 +11177,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                          expected_parameter, false);
     const size_t bucket = answer_bucket(key);
     const CallAnswer *found =
-        caller->definition || answer_has_body(answers, key->function)
+        !premises_need_body(c, key->function) &&
+                (caller->definition || answer_has_body(answers, key->function))
             ? answers->first[bucket]
             : NULL;
     while (found && !answer_covers(found, key))
@@ -11213,13 +11271,19 @@ static bool call_body(Check *check, NLCheckedNodeId call,
                       NLTypeId expected_parameter)
 {
     const NLSemanticContext *const c = check->context;
-    if (function->body &&
-        function->body == told_body(c, view(check, call)->function))
-        return walk_body(check, call, function, arguments, expected_parameter,
-                         false);
-    if (!c->summaries || c->summaries->collecting)
-        return run_body(check, call, function, arguments, expected_parameter);
+    const bool told =
+        function->body &&
+        function->body == told_body(c, view(check, call)->function);
     SummaryCall audit = {0};
+    if (told || !c->summaries || c->summaries->collecting) {
+        carried_begin(check, call, function, arguments, &audit);
+        const bool passes = told ? walk_body(check, call, function, arguments,
+                                             expected_parameter, false)
+                                 : run_body(check, call, function, arguments,
+                                            expected_parameter);
+        carried_end(check, call, passes, &audit);
+        return passes;
+    }
     summary_call_begin(check, call, function, arguments, &audit);
     const bool passed =
         run_body(check, call, function, arguments, expected_parameter);
@@ -11232,6 +11296,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                       const NLCheckedNodeId *arguments,
                       NLTypeId expected_parameter, bool without_numbers)
 {
+    premise_relies(caller->context, view(caller, call_id)->function);
     if (caller->branch_budget == NULL)
         caller->branch_budget = &caller->branch_steps;
     if (caller->body_budget == NULL)
@@ -12755,6 +12820,9 @@ static NLValueId alternative_payload(Check *check, NLValueId sum,
     const NLValueId payload = unknown_product_member(check, type, span, 0);
     if (!payload)
         return 0;
+    if (c->values[sum - 1].reference.named)
+        c->values[payload - 1].reference.named = premise_variant(
+            c, c->values[sum - 1].reference.named, variant, type);
     if (bounds && nl_heap_array_type(c, type))
         c->values[payload - 1].length_value =
             c->values[bounds - 1].length_value;
@@ -14337,7 +14405,7 @@ static bool model_shared_owner(Check *check, NLValueId payload,
         if (!host(check, nl_raw_model_definition_root(c, root), span))
             return false;
         const NLBackingRegionId region = c->places[root - 1].placement.region;
-        c->values[allocation - 1].allocation_region = region;
+        back_allocation(c, allocation, region);
         nl_sem_end_value(c, c->regions[region - 1].definition_allocation);
     }
     return true;
@@ -17882,6 +17950,7 @@ static void fill_reserved_value(NLSemanticContext *c, NLValueId reserved,
                                 NLValueId package)
 {
     c->values[reserved - 1] = c->values[package - 1];
+    c->values[reserved - 1].entry_name = 0;
     const NLSemanticValueView *const value = &c->values[reserved - 1];
     for (size_t i = 0; i < value->field_count; ++i)
         c->values[value->fields[i] - 1].aggregate_owner = reserved;
@@ -18297,6 +18366,20 @@ static bool owner_readonly(const NLSemanticContext *c, NLValueId payload)
            !c->values[owner.fields[roles[0]] - 1].reference.writable;
 }
 
+/* The loop goes on with a new owner in the place of this one. What a pass over
+ * the body does to it is asked of no caller, unless it is said here. */
+static void premise_replaced(const LoopControl *loop, size_t slot,
+                             const NLSemanticContext *c,
+                             const SelectedOwner *edge, size_t symbolic)
+{
+    if (!edge->payload || !edge->owner.domain || edge->owner.domain > symbolic)
+        return;
+    premise_alone(c, edge->owner.domain, edge->owner.root, DOOR_LOOP_OWNER);
+    if (c->places[edge->owner.root - 1].named &&
+        !(loop->readonly_owners & (UINT32_C(1) << slot)))
+        premise_root(c, edge->owner.root, edge->owner.domain, DOOR_LOOP_OWNER);
+}
+
 /* Give the owner in this parameter an identity of its own. Every iteration
  * assumes one whole owner that no other owner shares anything with, and the
  * contents that the entry and every Continue prove. */
@@ -18323,13 +18406,14 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
             loop_precision(check, span);
         goto done;
     }
+    if (owner_readonly(edge.checked, edge.payload))
+        loop->readonly_owners |= UINT32_C(1) << slot;
+    premise_replaced(loop, slot, edge.checked, &edge, check->symbolic_domains);
     if (edge.payload && governs_other_root(edge.checked, &edge.owner)) {
         other_root_precision(check, span);
         goto done;
     }
     const uint64_t tags = loop->replaced_tags[slot] |= edge.tags;
-    if (owner_readonly(edge.checked, edge.payload))
-        loop->readonly_owners |= UINT32_C(1) << slot;
     size_t owned = 0;
     for (size_t v = 1; !product && v <= c->types[type - 1].view.variant_count;
          ++v)
@@ -18488,6 +18572,7 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
             received_owner(entry, loop->types[i], loop->slots[i], &received[i]);
         if (!edges[i].payload)
             continue;
+        premise_replaced(loop, i, source, &edges[i], check->symbolic_domains);
         if (governs_other_root(source, &edges[i].owner)) {
             other_root_precision(check, span);
             goto cleanup;
@@ -21826,7 +21911,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             branch.artifact->result_match_variant = variants[i];
         }
         NLPlaceId assumed = 0;
-        branch.unreached |= value.variant && variants[i] != value.variant;
+        const bool unreached = value.variant && variants[i] != value.variant;
+        branch.unreached |= unreached;
         if (branch.unreached && !borrowed &&
             !assume_link_target(&branch, binder, &assumed, a->span))
             goto failure;
@@ -21838,9 +21924,12 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         }
         sites[i] = allocation_sites(check);
         choices[i].first = paths ? paths->used : 0;
-        if (part(check, value.variant && variants[i] != value.variant) && paths)
+        if (part(check, unreached) && paths)
             paths->impossible = true;
+        const bool outer = unreached && premises_unreached(c, true);
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
+        if (unreached)
+            (void)premises_unreached(c, outer);
         if (!body)
             goto failure;
         const NLCheckedNodeView result = *view(&branch, body);
@@ -22130,6 +22219,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     }
     const size_t used =
         begin_path_replay(paths, choices[chosen_index], unreached);
+    const bool outer = unreached && premises_unreached(c, true);
     /* The checked terminal arm already owns its projected exits. */
     NLCheckedNodeId body =
         result_match || custody_case
@@ -22137,6 +22227,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                   sites[chosen_index])
             : replay_arm_body(&chosen, chosen_arm->data.arm.body,
                               sites[chosen_index]);
+    if (unreached)
+        (void)premises_unreached(c, outer);
     if (body == 0)
         goto chosen_failure;
     end_path_replay(paths, choices[chosen_index], used);
@@ -23138,6 +23230,7 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
                                                   layout.alignment),
                   syntax->span))
             return 0;
+        premise_size(c, claim, target ? layout.size : 0, layout.alignment);
     }
     if (kind == NL_RAW_DEALLOCATE)
         match_definition_allocation(check, inputs[0],
@@ -23259,6 +23352,8 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
             return 0;
         }
         learn_governor(check, facts.place, domain);
+        if (write)
+            premise_root(c, facts.place, domain, DOOR_WRITE);
     } else if (promised) {
         *assumed = true;
         if (!unnamed_root(check, pt.target, domain, &facts, syntax->span))
@@ -23287,6 +23382,7 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
                                .provenance = NL_PROVENANCE_VALID,
                                .readable = true,
                                .writable = write};
+        premise_link(c, pv, domain, write, target);
     }
     if (!joined_link &&
         ((c->places[facts.place - 1].governing_domain != domain &&
@@ -23445,6 +23541,7 @@ static bool always_walked(const NLSemanticContext *c, const NLFunctionEntry *f)
 static void note_promise(const Check *check, NLSourceSpan at)
 {
     const NLSemanticContext *const c = check->context;
+    premise_promise(c, DOOR_UNCHECKED, "an unchecked ref_from_ptr");
     if (!c->promises || !check->definition)
         return;
     const Check *root = check;
@@ -23664,6 +23761,8 @@ static NLCheckedNodeId allocated_domain_loan(Check *check,
         return 0;
     }
     if (s->data.loan.is_exclusive) {
+        if (check->definition && header.loan.domain <= check->symbolic_domains)
+            premise_quiet(c, header.loan.domain);
         for (size_t i = 0; i < c->value_count; ++i) {
             const NLSemanticValueView v = c->values[i];
             if (v.carrier == NL_CARRIER_ENDED ||
@@ -24960,6 +25059,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
             goto failure;
     }
     size_t originals = 0;
+    bool first_variant = false;
     size_t custody_case = arm;
     NLValueId values[NL_SEMANTIC_MAX_PARAMETERS] = {0};
     /* These formal sites supply type/ownership checking only. No proof of
@@ -25051,7 +25151,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
                 place, c->places[place - 1].incarnation,
                 scope, NL_PROVENANCE_VALID,
                 true,  t.kind == NL_TYPE_PTR || t.access == NL_ACCESS_WRITE,
-                0,     0};
+                0,     0,
+                0};
         }
         if (t.kind == NL_TYPE_SPAN &&
             !unknown_span(&definition, 0, &value, span))
@@ -25068,6 +25169,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         }
         if (t.kind == NL_TYPE_SUM && !nl_ordinary_copy_sum_type(c, type)) {
             value.variant = 1;
+            first_variant = true;
             NLTypeId payload_type = c->types[type - 1].variant_types[0];
             if (payload_type != 0) {
                 value.sum_payload = new_value(
@@ -25121,9 +25223,19 @@ static bool check_definition_path(Check *registration, size_t function_id,
                                            values[parts[i].holder - 1],
                                            &parts[i], span)))
                 goto failure;
+    premises_begin(&definition, function_id, values, &draft);
+    NLValueId foreign[16] = {0};
+    if (!entry_weakened(&definition, foreign,
+                        sizeof(foreign) / sizeof(*foreign), span))
+        goto failure;
     const size_t scope_floor = c->scope_count, place_floor = c->place_count;
     definition.function_scope_floor = scope_floor;
     definition.function_place_floor = place_floor;
+    if (owner_selector || relay || parts || function.owner_receiver ||
+        readonly_current_body(&function, c))
+        premise_unnamed(c, DOOR_ROUTE, "a rule for this shape of function");
+    if (first_variant)
+        premise_unnamed(c, DOOR_ROUTE, "a sum that is taken to be its first");
     if (model_owners) {
         definition.symbolic_owner_values = c->value_count;
         c->definition_owner_values = c->value_count;
@@ -25167,6 +25279,15 @@ static bool check_definition_path(Check *registration, size_t function_id,
             definition.readonly_place =
                 c->places[definition.readonly_binding.place - 1];
         }
+    }
+    for (size_t i = 0; i < sizeof(foreign) / sizeof(*foreign); ++i) {
+        NLSymbolId symbol;
+        char name[16]; /* no name of the source */
+        (void)snprintf(name, sizeof(name), "0%zu", i);
+        if (foreign[i] &&
+            !host(&definition,
+                  nl_sem_bind_in_scope(c, name, foreign[i], 0, &symbol), span))
+            goto failure;
     }
     definition.artifact = malloc(sizeof(*definition.artifact));
     if (definition.artifact == NULL) {
@@ -26196,6 +26317,50 @@ static bool decide_definition(Check *check, size_t function, CallsMade calls,
     return passes;
 }
 
+/* Checks a definition that gets to roots again with no more than it says. */
+static void check_weakened(Check *check, size_t function)
+{
+    NLSummaries *const all = check->context->summaries;
+    FunctionSummary *const s = summary_of(all, function);
+    bool roots = false;
+    for (size_t i = 0; s && i < s->name_count; ++i)
+        roots |= s->names[i].type == nl_semantic_domain_type(check->context) ||
+                 check->context->types[s->names[i].type - 1].view.kind ==
+                     NL_TYPE_PTR;
+    if (!roots || !s->collected)
+        return;
+    const FunctionSummary told = *s;
+    *s = (FunctionSummary){0};
+    all->weakened = &told;
+    Check trial;
+    const bool telling = !told.by_bodies && calls_made(check->context, function,
+                                                       NULL) == CALLS_SUMMARIES;
+    const bool passes = try_definition(check, function, telling,
+                                       told.told_wide ? SEARCH_WIDE
+                                       : telling      ? SEARCH_PLAIN
+                                                      : SEARCH_BOTH,
+                                       true, &trial);
+    FunctionSummary *const again = summary_of(all, function);
+    const char *more = !passes ? "it does not pass with its premises alone"
+                       : again ? asks_more(&told, again)
+                               : NULL;
+    if (again) {
+        summary_forget(again);
+        *again = told;
+        again->more = more;
+    }
+    all->weakened = NULL;
+    if (all->lines) {
+        fprintf(all->lines, "{\"weakened\":\"%s\"",
+                check->context->functions[function - 1].name);
+        reason_write(all->lines, "asks_more", more);
+        if (!passes)
+            reason_write(all->lines, "refused",
+                         trial.diagnostic.diagnostic.code);
+        fputs("}\n", all->lines);
+    }
+}
+
 /* Whether a loop has the shape that a specialized route takes, wherever it
  * stands. Nothing that a summary decides is kept in such a unit. */
 static bool may_specialize(NLSemanticContext *c)
@@ -26260,6 +26425,8 @@ static bool collect_summaries(Check *check,
             decide_definition(check, d->function,
                               calls_made(check->context, d->function, NULL),
                               &trial);
+        if (passes)
+            check_weakened(check, d->function);
         /* What decide_by_summaries does with the answer. */
         wide |=
             check->context->functions[d->function - 1].wide ||
