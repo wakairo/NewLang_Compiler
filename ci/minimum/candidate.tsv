@@ -73,9 +73,9 @@ GCC	p2596_audit_inputs_2.integration	cli:summaries-2	all tracked .nl inputs: eac
 GCC	p2596_audit_inputs_3.integration	cli:summaries-3	all tracked .nl inputs: each summary against the body, at each call
 GCC	p2596_effects.integration	cli:summary-effects	refuse each caller that a forgotten effect, relation or premise makes wrong
 GCC	p2596_effects_wide.integration	cli:summary-effects-wide	the same, where only the wide search gives the summary
+GCC	p2596_ordinary.integration	head:0d8485459181663e03bb14da46009ec50ff56457	historical failure
 GCC	p2596_ways.integration	cli:summary-ways	what the check accepts becomes C, whichever way comes first
 GCC	p514_composition_native.integration	head:42aefeed502a5b9e7d80ffea0a8e8abd7f80aa48	historical failure
-GCC	p534_array_native.integration	head:0d8485459181663e03bb14da46009ec50ff56457	historical failure
 GCC	p5_parser.unit	head:122f265a850cf883894675358c8f54670b0faa28	historical failure
 GCC	p603_comparison_parser.unit	head:7371aa48a2b210870590932f685a7350501d8b5f	historical failure
 GCC	p605_arithmetic_comparison.integration	head:23da29855878debe47c5e6b756c18e00b22cfd81 head:3c4c4a54cfde047b96a339f4dec52bd6596dc601 head:98a76a12645fd949b6924a3beea6388a69635dc8 head:b9e56ca91f357a0f5621ef04c51a9ad94d1ac3bd head:f83a8938e1fca9b169a8f76627424155beb1d2fe head:fe7fa127eedef0850a030a92db4cb80214474edc	historical failure

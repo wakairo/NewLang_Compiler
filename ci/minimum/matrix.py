@@ -45,8 +45,9 @@ def project(group, values):
 
 # These looked only at the C17 route for one compiler-known type, removed by #2476.
 RETIRED = {"p1217_source.unit", "p990_new_native.integration", "two_heap_source.integration"}
-# The programs of a removed test and their expected refusals or values are in its successor (#2567).
-SUCCESSOR = {"u8_call_checked_c.integration": "p2567_values.integration"}
+# The programs of a removed test and their expected refusals or values are in its successor (#2567, #2596).
+SUCCESSOR = {"u8_call_checked_c.integration": "p2567_values.integration",
+             "p534_array_native.integration": "p2596_ordinary.integration"}
 
 
 def history(archive=None):
