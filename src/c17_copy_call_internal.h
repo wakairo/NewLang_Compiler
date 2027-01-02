@@ -738,14 +738,15 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     if (value->sum_owner) {
         NLSemanticValueView owner;
         if (!nl_semantic_value_view(c, value->sum_owner, &owner) ||
-            !(nl_ordinary_copy_sum_type(c, owner.type) ||
-              (nl_custody_sum_type(c, owner.type) &&
-               (owning ||
-                (owner.variant &&
-                 owner.variant <= c->types[owner.type - 1].view.variant_count &&
-                 c->types[owner.type - 1].variant_types[owner.variant - 1] ==
-                     type &&
-                 nl_custody_copy_payload(c, type, id))))) ||
+            !nl_ordinary_sum_type(c, owner.type) ||
+            /* A sum that can own says by its tag which Copy value it holds.
+             * The value itself is looked at below, as any other is. */
+            (!nl_ordinary_copy_sum_type(c, owner.type) &&
+             !(owning && nl_custody_sum_type(c, owner.type)) &&
+             (!owner.variant ||
+              owner.variant > c->types[owner.type - 1].view.variant_count ||
+              c->types[owner.type - 1].variant_types[owner.variant - 1] !=
+                  type)) ||
             owner.sum_payload != id)
             return false;
         plain.sum_owner = 0;
