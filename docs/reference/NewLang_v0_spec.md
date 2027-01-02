@@ -4544,6 +4544,8 @@ parameter type 自身が caller から callee へ渡すものを表す。
 
 ordinary non-generic known direct function は、選択済み lexical loan 又は §§3.2a、10.1 の checked reloan で得た root の実 ordinary ref、§17.1 の fixed child の実 ordinary ref、§16.3.7 の 実 whole product、§26.1 の選択済み具体 sum を受け取れる。§18.1c の明示保管先の更新には、同節が選択する concrete sum 全体への write ref formal も使える。scope、access、mode、実 projection とその後の caller-visible state は、関数の型の綴りより先に実 operation の条件で判断する。宣言の検査が、特定の一つの成功 caller を前提にしてはならない。
 
+普通の非 generic 関数は、数値型、`bool`、`byte`、完成した積への `ref` を仮引数に使える（`exclusive ref` は含まない）。固定 Array への `ref` は §31.1、直和への `ref` は §§18.1c、26.14a、`LifetimeDomain` や C の型など、そのほかの節が仮引数に選ぶ `ref` は、その節に従う。どの節も選ばない `ref` の仮引数を「一般の ref formal」と呼ぶ。
+
 definition-time には、actual の対応を仮定しない独立した symbolic formal と、実際に使う operation の有限な相対条件で本体を検査する。fixed field の read／replace と結果の受け渡し、元の ptr／Allocation／Domain を使用する明示終了・解放の範囲で、currentness、実 Domain と backing、loan、全占有範囲と正常出口の条件を記録できる。EndRoot と backing の解放は別の操作である。実 grant が既にある場合に限る end-and-release の caller では、少なくとも以下を全て検査する。
 
 - 実 ptr の provenance、範囲、対象の current live incarnation。
@@ -6108,7 +6110,7 @@ v0ではrecoverable mid-decomposition failure protocolを導入しない。
 
 完成した値は普通の local、全体の Copy、及び §18.1 の普通の非 generic 関数の値 parameter・result に使える。Copy した別の local は別配置で、その子への更新は元の Array の子を更新しない。通常の値や子が持つ依存は Copy や値の受渡しでも保つ。例えば `Array<u8,2>{u8(1), u8(2)}`、`Array<bool,0>{}`、`Array<Option<u8>,4>{e0, e1, e2, e3}` は同じ規則の例である。
 
-要素の公開アクセスは §25.9 の実 lexical loan から得る span を使う。実 `usize` の範囲、child の identity、access mode、実 scope と依存を確認する。実 child の read や replace は §17.4、要素の match は該当する既存の規則に従い、実旧値・sibling・各到達辺の post-state を区別する。non-Copy Array の新しい公開構築と普通の関数値境界、Array の Copy 積 field（§16.4）、利用者定義 generic の新しい適格位置、§25.11 が選ばない span parameter、一般の ref parameter、ref／span result は Deferred。
+要素の公開アクセスは §25.9 の実 lexical loan から得る span を使う。実 `usize` の範囲、child の identity、access mode、実 scope と依存を確認する。実 child の read や replace は §17.4、要素の match は該当する既存の規則に従い、実旧値・sibling・各到達辺の post-state を区別する。non-Copy Array の新しい公開構築と普通の関数値境界、Array の Copy 積 field（§16.4）、利用者定義 generic の新しい適格位置、§25.11 が選ばない span parameter、一般の ref parameter（§18.1a）、ref／span result は Deferred。
 
 ## 25.3 span type
 
@@ -8404,6 +8406,8 @@ generic semanticsやeffect semanticsをerasure等へ歪めることを避ける�
 
 将来、呼出し先の本体を渡さずに §34 の下限を満たす方式を選ぶ場合は、判定に使う実引数と別名の前提、対象・種類・範囲を網羅した途中の効果、各退出での結果の値・来歴・責務と呼出し後の状態を、検査済みの情報として表せなければならない。
 
+その情報に書かれていないことを「無い」と結論できるのは、問う対象、種類、範囲、経路を、その情報が網羅すると示されている場合だけとする。それ以外は不明とする。§13.5b の空集合が示すのは、同節の種類の効果が無いことだけである。各結論が頼る引受け（§§8.2、8.4、31.1、31.2）は、呼ぶ側と呼ばれる側のどちらから届くものも含めて、compiler が証明した事実と区別して表す。
+
 実装の差替えで既存の証明を再利用するには、同じ実引数・別名条件で新しい前提を満たし、呼出し側が依存した効果の制約と各退出の保証が、新しい検査済みの情報からも従うことを確かめる。
 
 ## 28.9 semantic transparency requirement
@@ -8912,7 +8916,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field、`loop` の仮引数、持ち主の入替え（§3.2c）。それと、それを持つ積を運ぶ `Option` と利用者の直和（§26.26a）。 |
 | v0 で選ぶ | Copy な具体的な直和への `ref` の、普通の非 generic 関数の仮引数（§26.14a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
-| Deferred | `HeapArray` を内包する値の置換、`HeapArray` の伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、`consume_array`（§25.2a）、Array の Copy 積 field、一般の ref formal（§26.14a を除く）、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | `HeapArray` を内包する値の置換、`HeapArray` の伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、`consume_array`（§25.2a）、Array の Copy 積 field、一般の ref formal（§18.1a）、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と、§§31.1–31.2 を除く public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは §§31.1–31.2 のほかに、公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 
@@ -8961,7 +8965,7 @@ let q = n / d;
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
-| 字句ブロックと直接呼出し（§§13.5a,c、18–19.1、27.1–4、27.9、28） | 実引数と block item は実行される辺で記述順に一度ずつ評価する。値を Copy 又は全体移転で fresh formal に渡し、正常 tail 又は明示 Return から実結果を得る。 | 厳密な各型、到達辺の外側 non-Copy availability、出口の責務、scope、実引数と実 call effect を検査する。Return は通常の join に混ぜない。 | 一つの unit で署名を宣言順と独立に解決し、未使用でも本体を検査する。有限の非循環な direct call とブロック、IF、選択済み MATCH における有限の効果を、同じ／異なる actual、実 current package、caller post-state に対応づける。再帰関数の名前解決は通常どおり、汎用 SCC 解析は下限外。ただし、循環する direct call の関数が、引数に Copy の値、`ref`、`span` を取り、参照先と要素を含めて `ptr`、`LifetimeDomain`、持ち主を含まず、結果がそれらも `ref`、`span` も含まない Copy の値である時は、次のどの場合にも前提が成り立つ source を下限に含める。結果がその型のどの値でもある場合、write の `ref` と `span` が指す所が変わる場合、引数どうしが重なる場合。本体から分かる結果や効果の関係を使う証明は、下限に含めない。 | 静的証明。有限な direct helper と明示的な分岐、whole transfer に整理する。再帰の状態要約などが必要で書き直せない場合は手段なし。 |
+| 字句ブロックと直接呼出し（§§13.5a,c、18–19.1、27.1–4、27.9、28） | 実引数と block item は実行される辺で記述順に一度ずつ評価する。値を Copy 又は全体移転で fresh formal に渡し、正常 tail 又は明示 Return から実結果を得る。 | 厳密な各型、到達辺の外側 non-Copy availability、出口の責務、scope、実引数と実 call effect を検査する。Return は通常の join に混ぜない。 | 一つの unit で署名を宣言順と独立に解決し、未使用でも本体を検査する。有限の非循環な direct call とブロック、IF、選択済み MATCH における有限の効果を、同じ／異なる actual、実 current package、caller post-state に対応づける。仮引数で受け取った `ptr`、又は仮引数の `ref` から作った `ptr` を `loan_read_ptr` で借りる関数は、この下限に含めない。再帰関数の名前解決は通常どおり、汎用 SCC 解析は下限外。ただし、循環する direct call の関数が、引数に Copy の値、`ref`、`span` を取り、参照先と要素を含めて `ptr`、`LifetimeDomain`、持ち主を含まず、結果がそれらも `ref`、`span` も含まない Copy の値である時は、次のどの場合にも前提が成り立つ source を下限に含める。結果がその型のどの値でもある場合、write の `ref` と `span` が指す所が変わる場合、引数どうしが重なる場合。本体から分かる結果や効果の関係を使う証明は、下限に含めない。 | 静的証明。有限な direct helper と明示的な分岐、whole transfer に整理する。再帰の状態要約などが必要で書き直せない場合は手段なし。 |
 
 非循環の既知の Pank 直接呼出しでは、§28.7 の同じ意味的コンパイル単位で本体が利用可能な通常のコンパイルを適合判定の対象とし、その本体又は同じ判定に十分な情報を用いて下限を満たしてよい。本体の参照を省く方式は、§28.8 の呼出し境界の情報と互換性条件に従う。
 

@@ -20,6 +20,7 @@
 | E8 | §§28.7–9、34.8 | §28.7 が単位内の本体利用を認めていることと、§34.8 の非循環呼出しの下限との関係を書いていない | 非循環の既知の Pank 直接呼出しでは、§28.7 の同じ意味的コンパイル単位で本体が利用可能な通常のコンパイルを適合判定の対象とし、その本体又は同じ判定に十分な情報を用いて下限を満たしてよい。本体の参照を省く方式は、§28.8 の呼出し境界の情報と互換性条件に従う。 | §28.7 の適用と、本体を要約へ置き換える際の下限の維持を明記。循環呼出しは §34.8 の型と保守的条件で判定する。 [Mの裁定](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/README.md) · [互換性に関するオーナー追記](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8206357284) |
 | E9 | §§16.3.7、16.4、17.1、26.26a | 積の field に置ける型の一覧に、`HeapArray<T>` を持つ積と、自分への link を持つ積が無い。§3.2c は「積を通して内包する」形を前提にした文を持つ。§17.1 の借り方と §26.26a の「持ち主の値」も、一段の積だけを書く | `HeapArray<T>` だけを責務として持つ完成した積と、§16.3 の自分への link を持つ完成した積を、別の積の field に置ける。責務、全体の移転、部分移動の禁止、`ptr` の由来の規則は、外の積にそのまま掛かる。内側の積を借りる形（§17.1）と、外の積を直和で運ぶ形（§26.26a）も、深さで決めない | **版は書いていなかった。後で決めた**（[C](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270134835) と [追加](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270291389) ）。実装は先に受理していた。§16.4 が field として Deferred とする直和、`ptr`、Array は変わらない |
 | E10 | §§10、10.2 | `ptr` が読み書きの権利を運ぶことを、§14.2 が「ptr token が保持する access evidence」と触れるだけで、`ptr` の性質と `ref` から `ptr` を作る規則に書いていない | `initialize` が返した `ptr` は元の領域の権利を、`ref` から作った `ptr` は元の `ref` の mode に従う権利を持つ。その `ptr` から、元の mode を超える `ref` は作れない。写し、移転、合流、関数の呼出しは、この権利を増やさない | 変わらない。**版は書いていなかった。** 実装は前から断る。くり返しで持ち主を取り替えた時だけ通した不具合は [#2684](https://github.com/wakairo/NewLang_Compiler/issues/2684) で直した（[C](https://github.com/wakairo/NewLang_Compiler/issues/2687#issuecomment-8298012763)） |
+| E11 | §34.8（§13.8） | §13.8 の `loan_read_ptr(p)` は、`p` が仮引数の時に、先が局所の変数であることを誰が示すかを書いていない。仮引数の `ref` から `ptr` を作った時も同じである。§34.8 の下限に入るかも決まらない | 仮引数で受け取った `ptr`、又は仮引数の `ref` から作った `ptr` を `loan_read_ptr` で借りる関数は、§34.8 の下限に含めない | 変わらない。**版は書いていなかった。後で決めた**（[オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2596#issuecomment-8302619414)）。仮引数の `ref` から作った `ptr` は、先がヒープの根でもあり得る同じ理由で足した。実装は前からどちらも断る。受け取った `ref` をそのまま読むか、呼ぶ側で借りて `ref<read,T>` を渡せば、同じ計算を書ける |
 
 **E7 で、適合の表の分母を99行から98行へ減らした。達成した行が増えたのではない。** 達成は、減らす前も後も94行である（main `8df83439`、[測定](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8151593370)）。
 
@@ -50,18 +51,16 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A17 | 循環する関数の呼出しの解析の下限と、深さの上限 | §34.8（§§27.5、29） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8120690124) |
 | A19 | 腕や周の中で変えた・組み直した・作り直した・新しく作った持ち主と、異なる持ち主を、IF・MATCH・`break`・`continue`・`return` で選んで渡す形 | §§18.1e、34.2、34.9 | オーナー（ [3形](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8281066126) ）と [C](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281433395) |
 | A20 | `HeapArray<T>` と、それを持つ積を、`loop` の仮引数で運び、取り替える形 | §3.2c（§§18.1e、34.6、34.9） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8297713164)。積も含む読みと、入替えの後の `continue` の一文は [C](https://github.com/wakairo/NewLang_Compiler/issues/2688#issuecomment-8298013050) |
+| A21 | 呼出し先の本体を渡さない方式を選ぶ時の、情報の読み方。書いていないことを「無い」と結論できる条件と、引受けを証明と分けること | §28.8 | [C](https://github.com/wakairo/NewLang_Compiler/issues/2698#issuecomment-8304111493)。今の版の受理は変わらない |
 
 A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。その Deferred の文は、A19 で外した。
 
-A10〜A17、A19、A20 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
+A10〜A17、A19〜A21 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
 
 ### 追加の中の直し（本文に反映済み）
 
 - **A8、§31.2 の重なり：** [決まった文](https://github.com/wakairo/NewLang_Compiler/issues/2535#issuecomment-8088585167) に替えた（`a592c123`）。
-
-### 追加の中の直し（本文に未反映）
-
-- **A6：** §§25.2b と 34.6 は、まだ「一般の ref parameter は Deferred」とだけ書く。E4 を入れる時に、固定 Array への `ref` を除く。
+- **E4 と A6、`ref` の仮引数の範囲：** 「一般の ref formal」が何を指すかを §18.1a の1か所に書き、§§25.2b と 34.6 はそこを指す。選ぶ範囲は変わらない。main `7d3e04ad` は、固定 Array への `ref` を、§31.1 の範囲より広く受理する（要素が積、固定 Array、`Option<u8>` の時と、個数が0の時）。`unit` への `ref` も受理する。広い分は、この版の約束ではない。逆に、`Allocation`、`Storage`、`LifetimeDomain` を持つ完成した積への `ref` は、E4 の文が選ぶが、同じ main は断る。仕様は狭めず、実装の未達とする。
 
 ## 実装の不具合の知らせ
 
