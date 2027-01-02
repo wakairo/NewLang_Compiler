@@ -409,6 +409,7 @@ fn main() -> unit {
 - ordinary local、普通の非 generic 関数の by-value parameter と result
 - §16.3.7 の積の field。field が複数あってもよい
 - §26.26a の、持ち主を運ぶ `Option` と利用者の直和の payload
+- `loop` の仮引数（§27.5）。`HeapArray<T>` と、§26.26a の持ち主の値である積を運べる。仮引数の束縛は、貸出しと持ち主の入替えについて ordinary local と同じに扱う
 
 `HeapArray` を field に持つ積は non-Copy かつ non-Discardable になる（§4.5）。取り出すには §16.1 の全体分解を使い、field だけを消費することはできない。分解は領域を解放しない。得た `HeapArray` の束縛が、それぞれの解放の責務を持つ。
 
@@ -435,7 +436,7 @@ place にある `HeapArray<T>` の持ち主を、別の持ち主に替えるこ�
 
 `HeapArray<T>` そのものの place には、上の「持ち主の入替え」の操作だけを使える。`store` と `swap` は使えない。`HeapArray<T>` を内包する型の place に、参照越しの `replace`、`store`、`swap` は使えない。直接の貸出、`r@label`、仮引数、直和の payload など、どこから得た ref でも同じとする。内包は積、直和、固定 Array、generic の実体を通して再帰的に決める。
 
-ほかに、伸長と再確保、初期化しない確保、ほかの確保器、`HeapArray` の直接の ref の仮引数、`HeapArray` を運ぶ `Option` と直和についての §26.26a の選ばない位置、loop parameter、固定 Array の要素、generic の実引数、heap root への配置は **Deferred** とする。要素の ref への `ptr_from_ref` も選ばない。
+ほかに、伸長と再確保、初期化しない確保、ほかの確保器、`HeapArray` の直接の ref の仮引数、`HeapArray` を運ぶ `Option` と直和についての §26.26a の選ばない位置、固定 Array の要素、generic の実引数、heap root への配置は **Deferred** とする。要素の ref への `ptr_from_ref` も選ばない。
 
 ### 例
 
@@ -1564,6 +1565,7 @@ abstract machine上では少なくとも:
 - location / typed projection relation
 - object incarnation relation
 - originating BackingRegion identity / provenance
+- 読み書きの権利。`initialize` が返した `ptr` は元の領域の権利、`ref` から作った `ptr` は元の `ref` の mode に従う権利
 
 を必要な範囲で保持する。
 
@@ -1661,7 +1663,7 @@ implicit-local caseでは対応するhidden stability loanにscope-dependentで�
 
 `ref -> ptr` は safe total operation とする。
 
-生成された `ptr` は ref scope を越えて保持できる。
+生成された `ptr` は ref scope を越えて保持できる。その `ptr` から、元の `ref` の mode を超える `ref` は作れない。写し、移転、合流、関数の呼出しは、この権利を増やさない。
 元 object lifetime終了後、またはoriginating BackingRegion deallocation後はdanglingになり得る。
 
 ## 10.3 ptr -> ptr<U>
@@ -4605,7 +4607,7 @@ raw grant の選択は lexical IF 内、又は同じ具体型の実 grant を値
 
 元の raw grant を選ぶ場合、各該当出口で実際に選んだ元の全体が続き、他の実 grant は正しい元の Allocation と全範囲の Storage を用いて明示的に解放する。pre-slot 解放は §3.2 の live BackingRegion、全範囲の一致、有効な slot・typed root・競合する claim や依存関係の不在を要する。最初の失敗で grant は生じず、後続 allocation の失敗では、それまでに成功した grant の責務が残る。二回の試行なら、実際に成功した 0／1／2 個に対応する責務をそれぞれ一度処理する。選んだ全体を受け取った側は、既存の exact slot から初期化して終端まで責務を果たすか、上記の pre-slot 解放を行う。
 
-live root を持つ完結した package は、有限個の到達辺の合流（IF、MATCH、`break`、`continue`）又は関数の出口（tail と `return expression;`）で、そのうち一つを全体として選べる。元の live root は辺ごとに異なってよい。各辺が渡す package は、その辺で Available で、`ptr`・`Allocation`・`LifetimeDomain` の対応を同じ live root について証明できるものとする。一つの package が二つ以上の live root を持つ場合は、この対応が live root ごとに一対一で成り立つものとする。その辺で内容を変えた物、分解して組み直した物、root を作り直した物、新しく確保して作った物も同じに扱う。選ばなかった package の責務は、その辺で既存の操作により終えるか、外側に残して全ての正常辺で可用性を一致させる。結果は一つの package で、責務も一つである。合流の後の操作は、結果、その内容、内容にある `ptr` の対象、選ぶ前に得た `ptr` の対象について、到達し得る全ての辺で成立しなければならない。既存の確保操作のほかによる新しい core grant の発行と、consume 後の refund は Deferred。この制限は、本節の live root と raw grant の package についてのものである。§26.26a の持ち主を運ぶ値の IF・MATCH・Return には §§26.24–26、27.3–4、27.9 を適用する。失敗の腕で持ち主を返すことは refund ではない。呼ばれた側が、消費していない値を、結果として移し返すだけである。§16.3.7 の通常の carrier 構築と §27 の同じ affine package の移転は各節に従う。
+live root を持つ完結した package は、有限個の到達辺の合流（IF、MATCH、`break`、`continue`）又は関数の出口（tail と `return expression;`）で、そのうち一つを全体として選べる。元の live root は辺ごとに異なってよい。各辺が渡す package は、その辺で Available で、`ptr`・`Allocation`・`LifetimeDomain` の対応を同じ live root について証明できるものとする。一つの package が二つ以上の live root を持つ場合は、この対応が live root ごとに一対一で成り立つものとする。その辺で内容を変えた物、分解して組み直した物、root を作り直した物、新しく確保して作った物も同じに扱う。選ばなかった package の責務は、その辺で既存の操作により終えるか、外側に残して全ての正常辺で可用性を一致させる。結果は一つの package で、責務も一つである。合流の後の操作は、結果、その内容、内容にある `ptr` の対象、選ぶ前に得た `ptr` の対象について、到達し得る全ての辺で成立しなければならない。既存の確保操作のほかによる新しい core grant の発行と、consume 後の refund は Deferred。この制限は、本節の live root と raw grant の package についてのものである。§26.26a の持ち主を運ぶ値の IF・MATCH・Return には §§26.24–26、27.3–4、27.9 を適用する。持ち主の値をくり返しで運ぶ時は §§27.5–8 を適用する。失敗の腕で持ち主を返すことは refund ではない。呼ばれた側が、消費していない値を、結果として移し返すだけである。§16.3.7 の通常の carrier 構築と §27 の同じ affine package の移転は各節に従う。
 
 ## 18.2 argument passing
 
@@ -8907,7 +8909,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | v0 で選ぶ | C から Pank の関数を呼ぶ入口 `export(c)`。数、`bool`、`byte`、それらの範囲と固定 Array、C の文字列、中を見ない C の型の ref（§31.1）。 |
 | v0 で選ぶ | Pank から C の関数を呼ぶ宣言 `unchecked extern(c) fn` と、中を見ない C の型 `extern(c) type`（§31.2）。 |
 | v0 で選ぶ | 長さの等しい二つの span の間で要素をまとめて写す `copy_elements`（§25.6a）。 |
-| v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field、持ち主の入替え（§3.2c）。それと、それを持つ積を運ぶ `Option` と利用者の直和（§26.26a）。 |
+| v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field、`loop` の仮引数、持ち主の入替え（§3.2c）。それと、それを持つ積を運ぶ `Option` と利用者の直和（§26.26a）。 |
 | v0 で選ぶ | Copy な具体的な直和への `ref` の、普通の非 generic 関数の仮引数（§26.14a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
 | Deferred | `HeapArray` を内包する値の置換、`HeapArray` の伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、`consume_array`（§25.2a）、Array の Copy 積 field、一般の ref formal（§26.14a を除く）、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
@@ -8967,7 +8969,7 @@ let q = n / d;
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
-| Loop・continue・break（§§27.5–8、27.11） | 初期値を parameter 導入前に評価する。continue で実値を同じ loop の fresh parameter に移す。break は loop の正常結果、return は関数の退出を作る。 | 各後退辺の個数・厳密型・affine conservation・iteration scope・捕獲した外側の non-Copy availability を検査する。break の正常 join と Return を分け、fall-through を拒否する。 | 一つの active loop について、entry と全 reachable continue を含む inductive post-fixpoint を必要とする。実到達辺の定数、保たれる Copy 事実、同じ origin の whole carry と有限分岐を扱う。変化する Copy 事実の近似は、全状態に対して sound なときに許す。§18.1e の package を運ぶ仮引数では、各周の始めに、その周の一つの完結した package で、ほかの仮引数や外側の Available な package とは別の責務であり、package が運ぶ Domain の治める live root はその package の root だけである、とだけ仮定する。entry と全ての reachable continue が、同じ型で、この仮定を満たす package を渡すことを示せれば足りる。内容の事実は、entry と全ての continue で成り立ち、その事実から一周して再び示せる物だけを使う。root が外側の Domain に属する場合は、同じ Domain に属することも仮定し、entry と全ての reachable continue で示す。package が二つ以上の live root を持つ場合は、同じ origin をそのまま運ぶ経路に限る。選ぶ前に得た `ptr` の対象や、仮引数どうしの内容の `ptr` の関係を、周をまたいで示すことは下限に含めない。nested loop production、一般の invariant 推論・複数 owner の循環相関は下限外。 | 静的証明。状態の明示 carry、各 iteration の guard、scope 内の明示処理を使う。静的に追えない循環相関や nested loop を書き直せない場合は手段なし。 |
+| Loop・continue・break（§§27.5–8、27.11） | 初期値を parameter 導入前に評価する。continue で実値を同じ loop の fresh parameter に移す。break は loop の正常結果、return は関数の退出を作る。 | 各後退辺の個数・厳密型・affine conservation・iteration scope・捕獲した外側の non-Copy availability を検査する。break の正常 join と Return を分け、fall-through を拒否する。 | 一つの active loop について、entry と全 reachable continue を含む inductive post-fixpoint を必要とする。実到達辺の定数、保たれる Copy 事実、同じ origin の whole carry と有限分岐を扱う。変化する Copy 事実の近似は、全状態に対して sound なときに許す。§18.1e の package を運ぶ仮引数では、各周の始めに、その周の一つの完結した package で、ほかの仮引数や外側の Available な package とは別の責務であり、package が運ぶ Domain の治める live root はその package の root だけである、とだけ仮定する。entry と全ての reachable continue が、同じ型で、この仮定を満たす package を渡すことを示せれば足りる。内容の事実は、entry と全ての continue で成り立ち、その事実から一周して再び示せる物だけを使う。root が外側の Domain に属する場合は、同じ Domain に属することも仮定し、entry と全ての reachable continue で示す。package が二つ以上の live root を持つ場合は、同じ origin をそのまま運ぶ経路に限る。選ぶ前に得た `ptr` の対象や、仮引数どうしの内容の `ptr` の関係を、周をまたいで示すことは下限に含めない。§26.26a の持ち主の値を運ぶ仮引数にも、同じ仮定と同じ示し方を用いる。root と Domain についての仮定は、`ptr` と Domain を持たないので要らず、持つ `HeapArray` の個数で分けない。長さと要素の事実は、内容の事実である。周の中で持ち主の入替え（§3.2c）が起き得た経路の `continue` は、同じ仮引数を渡していても、別の持ち主を渡すものとして扱う。積の field の入替えも同じである。nested loop production、一般の invariant 推論・複数 owner の循環相関は下限外。 | 静的証明。状態の明示 carry、各 iteration の guard、scope 内の明示処理を使う。静的に追えない循環相関や nested loop を書き直せない場合は手段なし。 |
 
 ## 34.10 名義型の完結と明示適用
 

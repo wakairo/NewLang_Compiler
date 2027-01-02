@@ -155,6 +155,7 @@ NLCheckStatus nl_loop_header_open(NLLoopHeader *,
                                   const bool *changes);
 bool nl_loop_header_changes_place(const NLLoopHeader *);
 const NLSemanticContext *nl_loop_header_iteration(const NLLoopHeader *);
+bool nl_control_value_slot(const NLSemanticContext *, NLTypeId);
 bool nl_control_carried_package(const NLSemanticContext *, NLTypeId, NLValueId);
 bool nl_control_affine_sum_package(const NLSemanticContext *, NLTypeId,
                                    NLValueId);
