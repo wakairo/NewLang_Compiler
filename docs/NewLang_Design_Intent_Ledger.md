@@ -783,7 +783,7 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **INTENTIONALLY REPLACE：** DI-050 は、借りた範囲が残っていないことを示す検査が無いので、`replace` を外した。その検査の条件を §3.2c に書き、`HeapArray` そのものの place についてだけ開く。
 - **操作の名前に掛けない：** 規則は「入替えを起こしうる操作」に掛ける。写すことも、別の番地も求めない。同じ番地のまま伸縮する操作は、成功すれば同じ失効、失敗すれば元のまま、として表に1行足せる。
 - **選ばなかった案：** くり返しの変数で持ち主を回す形。検査は小さいが、`ref` で受けた配列を伸ばす関数を書けない。
-- **DEFER：** 伸長と再確保、`store`、`swap`、`HeapArray` を内包する型の入替え、直接の ref の仮引数、loop parameter。
+- **DEFER：** 伸長と再確保、`store`、`swap`、`HeapArray` を内包する型の入替え、直接の ref の仮引数、loop parameter（後で DI-068 が選んだ）。
 
 <a id="di-060"></a>
 
@@ -866,3 +866,12 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **後の拡張への影響：** くり返しは、各周の始めに一つの完結した package とだけ仮定する帰納で足りる。周をまたぐ相関を後で足しても、この規則は変わらない。
 - **下限を広げない所：** 一つの package が二つ以上の live root を持つ場合と、package の Domain が外の live root も治める場合は、前から約束していた形（IF の前からある物を、腕の tail から元のまま渡す）だけを下限に残す。意味は同じ規則のままで、証明を約束する範囲だけの話。
 - **DEFER：** 既存の確保操作のほかによる core grant の発行、消費した責務を戻す形。
+
+### DI-068 — `HeapArray` を `loop` の仮引数で運ぶ（Issue #2688）
+
+- **決定：** オーナー、2027-01-02（ [承認](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8297713164) ）。文と、積を含める読みは C（ [採用](https://github.com/wakairo/NewLang_Compiler/issues/2688#issuecomment-8297929758) 、 [確定](https://github.com/wakairo/NewLang_Compiler/issues/2688#issuecomment-8298013050) ）。errata の追加 A20。
+- **旧規則との関係：** 旧 Draft 17.49 §27.5 の transformed carry は、受け取った non-Copy の値を消費し、同じ型の新しい値を次の周へ渡すことを正しいとしていた。`HeapArray<T>` は旧版に無い。§3.2c が loop parameter を Deferred とした、その一語だけを外す。
+- **KEEP：** 責務は一つで、長さ0でもある。黙った解放は無い。貸出中の持ち主は渡せない。
+- **長さ：** 次の周の始めに使えるのは、entry と全ての `continue` で成り立つ事実だけ。同じ名前を渡していても、周の中で入替えが起き得たら、持ち主は別とみなす（Fの指摘、[#2688](https://github.com/wakairo/NewLang_Compiler/issues/2688#issuecomment-8297974323) ）。
+- **選び方：** 裸の `HeapArray` と、それだけを責務に持つ積を分けない。§26.26a と DI-066 と同じく、型の種類で決め、深さと個数で決めない。
+- **DEFER：** `Option` と利用者の直和を `loop` の仮引数にする形（§26.26a）。仮引数どうしの数の関係（`used` は長さ以下、など）を、周をまたいで示す約束。
