@@ -112,7 +112,7 @@ static size_t export_walk(const NLSemanticContext *c, size_t function,
         ++*once;
         for (size_t i = 0;
              n->view.kind == NL_SYNTAX_EXPR_CALL && i < c->function_count; ++i)
-            if (nl_array4_word(body->source, n->view.data.call.callee,
+            if (nl_source_word(body->source, n->view.data.call.callee,
                                c->functions[i].name)) {
                 const size_t below = export_walk(c, i + 1, walks, once);
                 met = below > SIZE_MAX / 2 - met ? SIZE_MAX / 2 : met + below;

@@ -166,9 +166,8 @@ static const NLSyntaxNode *element_type(const NLSyntaxNode *type)
     case NL_SYNTAX_TYPE_REF:
     case NL_SYNTAX_TYPE_SPAN:
         return type->view.data.ref_type.target;
-    case NL_SYNTAX_ARRAY4_TYPE:
     case NL_SYNTAX_FIXED_ARRAY_TYPE:
-        return type->view.data.array4.type;
+        return type->view.data.array.type;
     default:
         return NULL;
     }
@@ -206,7 +205,7 @@ static const NLSyntaxNode *type_of(const Text *t, const NLSyntaxNode *n,
         if (number_named(t, callee) || word(t, callee, "len"))
             return n;
         if (word(t, callee, "read") || word(t, callee, "element") ||
-            word(t, callee, "array_element") || word(t, callee, "subspan")) {
+            word(t, callee, "subspan")) {
             const NLSyntaxNode *const of =
                 type_of(t, v->data.call.arguments, depth + 1);
             /* element(s, i) has the type of a reference to what s holds. */

@@ -19,8 +19,10 @@ TESTS = Path(__file__).resolve().parents[1]
 ACCEPTED, REFUSED, NO_C = 0, 3, 4
 LEAST = 72  # of the checks of the small programs
 # They have a `main` that is no entry of a program: it returns a value.
-NO_ENTRY = {"p1699/source/scalar-product.nl", "p2324/source/invalid-entry.nl", "p685/nonunit_entry.nl",
-            "p688/main_u8.nl"}
+NO_ENTRY = {"p1492/B-batch-advance.nl", "p1492/M-max-bound.nl", "p1492/Q-next-occupancy.nl",
+            "p1499/A-offset-composition.nl", "p1499/B-repeat-advance.nl", "p1544/source/C-guarded.nl",
+            "p1699/source/scalar-addition.nl", "p1699/source/scalar-product.nl", "p1703/source/scalar-control.nl",
+            "p2324/source/invalid-entry.nl", "p685/nonunit_entry.nl", "p688/main_u8.nl"}
 # A function of C needs the header that declares it, and that is given in other tests.
 FOREIGN = "extern(c)"
 ENTRY = re.compile(r"export\(c\)|\bfn main\(")

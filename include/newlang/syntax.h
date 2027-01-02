@@ -47,10 +47,8 @@ typedef enum {
     NL_SYNTAX_OPTION_BACKING,
     NL_SYNTAX_OPTION_PTR,    /* ptr_type union; target is a nominal name only */
     NL_SYNTAX_USIZE_LITERAL, /* native target positive decimal §6 subset */
-    NL_SYNTAX_USIZE_EQUALITY, /* one flat §5.2 ==; no infix family */
-    NL_SYNTAX_OPTION_U8,      /* SPECULATIVE PR533 builtin only */
-    NL_SYNTAX_ARRAY4_TYPE,
-    NL_SYNTAX_ARRAY4_CONSTRUCTOR,
+    NL_SYNTAX_USIZE_EQUALITY,       /* one flat §5.2 ==; no infix family */
+    NL_SYNTAX_OPTION_U8,            /* SPECULATIVE PR533 builtin only */
     NL_SYNTAX_USIZE_ADDITION,       /* C587: one flat + */
     NL_SYNTAX_USIZE_SUBTRACTION,    /* C593: one flat -, data.equality atoms */
     NL_SYNTAX_USIZE_LESS_THAN,      /* C603: one flat <, same ordered atoms */
@@ -140,7 +138,7 @@ typedef struct {
             const NLSyntaxNode *type, *elements;
             size_t count; /* declared extent for a type, initializer count for a
                              value */
-        } array4;
+        } array;
         struct {
             const NLSyntaxNode *left, *right;
             NLSourceSpan operator_span;

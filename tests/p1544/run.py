@@ -10,6 +10,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from unit_main import started
+
 MODE, CLI, PROBE, CC, WORK = sys.argv[1:]
 ROOT = Path(__file__).resolve().parent
 WORK = Path(WORK) / str(time.time_ns())
@@ -173,11 +176,11 @@ elif MODE == "native":
 elif MODE == "controls":
     for name in ("C-known.nl", "C-guarded.nl"):
         run([CLI, "--check", source(name)], selected=True)
-        text = run([CLI, source(name)], selected=True).stdout.decode()
+        text = run([CLI, started(source(name), WORK)], selected=True).stdout.decode()
         if name == "C-known.nl":
             assert " + " in text and " - " in text
         else:
-            pattern = r"\(void\)(nl_qty_fn_\d+\(\));"
+            pattern = r"\(void\)(nl_call_\d+);"
             assert len(re.findall(pattern, text)) == 1
             observed = "#include <assert.h>\n" + re.sub(pattern, r"assert(\1 == ((size_t)UINTMAX_C(50)));", text)
             for label, compiler in zip(("gcc", "clang"), compilers()):
