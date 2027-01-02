@@ -21130,6 +21130,31 @@ static bool enter_optional_custody(Check *check, NLValueId input,
     return true;
 }
 
+/* Forget that some tags of this sum are impossible. Each arm of a match is then
+ * checked as one that a run can enter. */
+static bool expect_every_tag(Check *check, NLValueId input, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    const NLTypeId type = c->values[input - 1].type;
+    NLValueId proofs[NL_SEMANTIC_MAX_VARIANTS] = {0};
+    for (size_t v = 1; v <= c->types[type - 1].view.variant_count; ++v) {
+        const NLTypeId member = c->types[type - 1].variant_types[v - 1];
+        const NLSemanticValueView sum = c->values[input - 1];
+        proofs[v - 1] = nl_sem_payload_bounds(&sum, v);
+        if (!nl_sem_absent_variant(&sum, v) || !member ||
+            !c->types[member - 1].view.is_copy)
+            continue;
+        proofs[v - 1] = unknown_product_member(check, member, span, 0);
+        if (!proofs[v - 1])
+            return false;
+        nl_sem_end_value(c, proofs[v - 1]);
+    }
+    c->values[input - 1].absent_variants = 0;
+    return host(check,
+                nl_sem_set_payload_bounds(c, &c->values[input - 1], proofs),
+                span);
+}
+
 static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                      NLCheckedNodeId init, NLValueId input)
 {
@@ -21172,7 +21197,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         }
         ++*check->branch_budget;
     }
-    const NLSemanticValueView value =
+    NLSemanticValueView value =
         borrowed ? c->values[c->places[place - 1].current_value - 1]
                  : scrutinee;
     const NLTypeId type = value.type;
@@ -21182,20 +21207,26 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                              !c->types[type - 1].view.is_copy;
     size_t alternatives = 0;
     uint64_t owned = 0, empty = 0;
-    const bool optional =
+    bool optional_custody =
         owned_match && nl_custody_sum_cases(c, input, &owned, &empty);
-    const uint64_t possible = owned | empty;
-    bool optional_custody = optional;
-    if (optional) {
-        const size_t variants = c->types[type - 1].view.variant_count;
-        for (size_t tag = 1; tag <= variants; ++tag)
-            alternatives += (possible & nl_sem_variant_bit(tag)) != 0;
-        if (alternatives != variants)
-            for (size_t tag = 1; tag <= variants; ++tag)
-                if ((possible & nl_sem_variant_bit(tag)) &&
-                    !custody_formal_match(check, init, type, tag))
-                    optional_custody = false;
+    bool every = true, formal = true;
+    for (size_t tag = 1;
+         optional_custody && tag <= c->types[type - 1].view.variant_count;
+         ++tag)
+        if ((owned | empty) & nl_sem_variant_bit(tag))
+            formal &= custody_formal_match(check, init, type, tag);
+        else
+            every = false;
+    /* Only a formal has another check for the arms that are left out. */
+    if (optional_custody && !every && !formal) {
+        if (!expect_every_tag(check, input, syntax->span))
+            return 0;
+        value = c->values[input - 1];
+        optional_custody = nl_custody_sum_cases(c, input, &owned, &empty);
     }
+    const uint64_t possible = owned | empty;
+    for (size_t tag = 1; tag <= c->types[type - 1].view.variant_count; ++tag)
+        alternatives += (possible & nl_sem_variant_bit(tag)) != 0;
     CustodyExit obligation = {0};
     if (optional_custody &&
         !custody_terminal_actual(check, type, input, possible, syntax->span,

@@ -199,6 +199,21 @@ MORE = (
      "fn step(a: Claim, p: u8) -> Third { if (p == u8(1)) { Third::First(a) } else { "
      "if (p == u8(2)) { Third::Second(a) } else { Third::Number(shut(a)) } } }",
      SIDED % "match s { First(k) => { shut(k) }, Second(k) => { shut(k) }, Number(n) => { n }, }", None),
+    # No run enters the arm of a tag that is not made, but it is checked as if one could.
+    ("a number that is not made", SIDES, "", two(
+        "let s = " + SIDE.replace("Side::Left", "Third::First").replace("Side::Right", "Third::Second")
+        + "; match s { First(k) => { shut(k) }, Second(k) => { shut(k) }, Number(n) => { n }, }"), None),
+    ("an owner under a tag that is not made", SIDES, "", two(
+        "let s = if (p == u8(1)) { let x = shut(b); Third::First(a) } else { let x = shut(b); Third::Number(shut(a)) }; "
+        "match s { First(k) => { shut(k) }, Second(k) => { shut(k) }, Number(n) => { n }, }"), None),
+    ("kept under a tag that is not made", SIDES, "", two(
+        "let s = if (p == u8(1)) { let x = shut(b); Third::First(a) } else { let x = shut(b); Third::Number(shut(a)) }; "
+        "match s { First(k) => { shut(k) }, Second(k) => { u8(1) }, Number(n) => { n }, }"), "P5-SCOPE-OBLIGATION"),
+    ("a number that is not made, too large", SIDES, "", two(
+        "let s = " + SIDE.replace("Side::Left", "Third::First").replace("Side::Right", "Third::Second")
+        + "; match s { First(k) => { shut(k) }, Second(k) => { shut(k) }, Number(n) => { "
+        "let t = Array<u8,4> { u8(1), u8(2), u8(3), u8(4) }; "
+        "loan_read(t) { |u| read(element(array_span(u), usize(n))) } }, }"), "SPAN-ELEMENT-BOUNDS"),
     ("kept under one of two tags", SIDES, STEP,
      SIDED % "match s { Left(k) => { shut(k) }, Right(k) => { u8(1) }, }", "P5-SCOPE-OBLIGATION"),
     ("ended twice under one of two tags", SIDES, STEP,
