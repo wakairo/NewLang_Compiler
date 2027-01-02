@@ -303,6 +303,8 @@ typedef struct Check {
     /* Only the isolated definition world has symbolic Domain formals. */
     size_t symbolic_domains;
     size_t symbolic_owner_values, symbolic_owner_places;
+    /* A root made in the place of a formal one has a later incarnation. */
+    NLIncarnationId symbolic_owner_roots;
     NLCheckedResult
         returned;      /* compatibility summary, never exit classification */
     LoopControl *loop; /* synchronous borrowed nearest-loop context */
@@ -1687,6 +1689,7 @@ static bool symbolic_owner_pointer(const Check *check,
 {
     return check->definition && pointer->reference.place &&
            pointer->reference.place <= check->symbolic_owner_places &&
+           pointer->reference.incarnation <= check->symbolic_owner_roots &&
            nl_ordinary_copy_member_type(
                check->context,
                check->context->types[pointer->type - 1].view.target);
@@ -3458,7 +3461,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             if (!host(check, nl_raw_model_definition_root(c, place), span))
                 return false;
         }
-        if (check->definition && place <= check->symbolic_owner_places)
+        if (check->definition && place <= check->symbolic_owner_places &&
+            c->places[place - 1].incarnation <= check->symbolic_owner_roots)
             premise_root(c, place, c->places[place - 1].governing_domain,
                          DOOR_END);
         const NLSemanticPlaceView old = c->places[place - 1];
@@ -11134,6 +11138,8 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
             caller->definition ? caller->symbolic_owner_values : 0,
         .symbolic_owner_places =
             caller->definition ? caller->symbolic_owner_places : 0,
+        .symbolic_owner_roots =
+            caller->definition ? caller->symbolic_owner_roots : 0,
         .closure_probe = caller->closure_probe,
         .iterating = caller->iterating,
         .caller_guard_path = caller->integer_guard_path,
@@ -24458,6 +24464,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         definition.symbolic_owner_values = c->value_count;
         c->definition_owner_values = c->value_count;
         definition.symbolic_owner_places = place_floor;
+        definition.symbolic_owner_roots = c->last_incarnation;
         const FormalGovernors *const g = definition.governors;
         for (size_t i = 0; g && i < g->count; ++i)
             if (!c->places[g->known[i].root - 1].governing_domain)
