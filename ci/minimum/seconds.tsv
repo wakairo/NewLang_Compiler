@@ -1319,8 +1319,6 @@ p679_device_settings_swap.integration	0.33	0.49	0.95
 p679_invalid_source.integration	0.05	0.06	0.16
 p685_shared_call_gate_oom.unit	0.04	0.06	0.31
 p685_zero_formal_u8.integration	0.70	1.16	2.78
-p688_c17_scalar_export.integration	1.39	1.85	3.09
-p688_selected_call_oom.unit	0.06	0.06	0.29
 p694_named_output.integration	0.78	1.36	3.24
 p6_borrowed.unit	0.01	0.01	0.03
 p6_consuming.unit	0.01	0.01	0.04

@@ -154,9 +154,6 @@ def exercise(compiler, probe, cc, sanitizer, folder, *mode):
             named.write_bytes(b'KEEP\n')
             result = run([compiler, '--emit-c17-to', named, source])
             require(result.returncode == contract['emit'] and not result.stdout and named.read_bytes() == b'KEEP\n', result)
-        export = run([compiler, '--experimental-c17-u8-export', 'peak_after_write', folder / 'internal_one.nl'])
-        require(export.returncode == 4 and not export.stdout and b'C17-U8-EXPORT-UNSUPPORTED' in export.stderr,
-                'foreign contract must remain closed')
     print(json.dumps(rows, sort_keys=True))
 
 

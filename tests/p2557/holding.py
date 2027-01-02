@@ -346,13 +346,6 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
 }
 """
     declarations = selected[:selected.index("fn main()")]
-    source = output / "owner-effectful-experimental-export.nl"
-    source.write_text(declarations + export)
-    refused = run(compiler, "--experimental-c17-u8-export", "choose_for_c",
-                  source, expected=4)
-    if refused.stdout or b"[V1-BACKEND-UNSUPPORTED]" not in refused.stderr:
-        raise SystemExit(f"{source.name}: expected no experimental export, got {refused}")
-
     source = output / "owner-effectful-c-library.nl"
     source.write_text(declarations + "export(c) " + export)
     library = output / "owner_effectful_c_library"

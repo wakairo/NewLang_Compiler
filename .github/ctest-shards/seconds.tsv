@@ -619,7 +619,6 @@ p628_cli_pair_if.integration	12.85	6.63	8.89
 p633_local_cli.integration	14.89	10.06	8.64
 p651_cli_native.integration	3.07	3.77	2.48
 p685_zero_formal_u8.integration	1.69	0.87	1.32
-p688_c17_scalar_export.integration	2.6	1.55	2.95
 p694_named_output.integration	2.57	0.98	1.43
 p701_stateful_native.integration	5.11	1.95	1.1
 p706_proof_handoff_oom.unit	1.88	0.62	0.32

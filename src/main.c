@@ -52,7 +52,6 @@ static const char help[] =
     "       newlangc --assurance SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
     "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
-    "       newlangc --experimental-c17-u8-export FUNCTION SOURCE\n"
     "NewLang production compiler P0 bootstrap.\n"
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
@@ -87,9 +86,6 @@ static const char help[] =
     "  --errors=one|some\n"
     "             After a refusal, report only that one (the default), or\n"
     "             look for some more. The result stays the same.\n"
-    "  --experimental-c17-u8-export FUNCTION SOURCE\n"
-    "             Experimental Copy-only u8 export with a fixed C17 header;\n"
-    "             not general FFI.\n"
     "Only supported checked profiles emit C17; --check success does not "
     "guarantee\n"
     "backend emission. LLVM remains the planned primary backend.\n";
@@ -8012,15 +8008,11 @@ int main(int argc, char **argv)
         arguments[3][0] != '-')
         return emit_c_library(arguments[2], arguments[3], headers, header_count,
                               assume_contracts, mapped);
-    if (argc == 4 &&
-        strcmp(arguments[1], "--experimental-c17-u8-export") == 0 &&
-        arguments[3][0] != '-') {
-        if (assume_contracts)
-            return report_error("P0-CLI-CONTRACTS",
-                                "assume mode requires an ordinary entry",
-                                arguments[1], 2);
-        return compile_v0(arguments[3], false, arguments[2]);
-    }
+    if (argc > 1 && strcmp(arguments[1], "--experimental-c17-u8-export") == 0)
+        return report_error("P0-CLI-OPTION",
+                            "this option is gone: write export(c) before the "
+                            "function and use --emit-c-library",
+                            arguments[1], 2);
     if (argc != 2) {
         return report_error("P0-CLI-ARGUMENT", "expected exactly one argument",
                             "use --help for usage", 2);
