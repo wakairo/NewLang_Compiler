@@ -175,16 +175,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             free(fragment->bodies);
             free(fragment->body_calls);
         }
-        free(fragment->array4_issued);
-        nl_semantic_destroy(fragment->array4_world);
-        nl_semantic_destroy(fragment->array4_read_world);
-        while (fragment->array4_more != NULL) {
-            NLArray4Capture *capture = fragment->array4_more;
-            fragment->array4_more = capture->next;
-            free(capture->issued);
-            nl_semantic_destroy(capture->world);
-            free(capture);
-        }
         if (fragment->release_body != NULL)
             fragment->release_body(fragment->body_owner);
         if (fragment->destroy_context != NULL)

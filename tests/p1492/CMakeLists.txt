@@ -22,7 +22,7 @@ add_test(NAME p1492_current_result_tamper.unit COMMAND p1492_probe tamper
 add_test(NAME p1492_selected_oom.unit COMMAND p1492_probe oom
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1492/Q-next-occupancy.nl")
 add_test(NAME p1492_named_no_clobber.unit COMMAND p1492_probe named
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1492/Q-next-occupancy.nl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1492/Q-next-occupancy-program.nl"
     "${CMAKE_CURRENT_BINARY_DIR}/p1492-named-output.c")
 set_tests_properties(p1492_current_result_tamper.unit p1492_selected_oom.unit
     p1492_named_no_clobber.unit PROPERTIES RUN_SERIAL TRUE)

@@ -1859,9 +1859,7 @@ NLCheckStatus nl_complete_source_sum(NLSemanticContext *c, NLTypeId id,
         return NL_CHECK_INTERNAL_ERROR;
     return complete_ordinary_sum(c, entry, variants, count);
 }
-
-/* The family marker and ordered payload types determine nominal identity.
- * Array4 and ordinary Option share this Option instance. */
+/* The family marker and ordered payload types determine nominal identity. */
 static NLCheckStatus ordinary_sum_instance(NLSemanticContext *c, bool result,
                                            NLTypeId first, NLTypeId second,
                                            NLTypeId *out)

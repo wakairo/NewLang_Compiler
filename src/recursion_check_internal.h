@@ -314,7 +314,7 @@ static bool *cycle_calls(const NLSemanticContext *c)
             for (size_t j = 0; j < count; ++j)
                 if (n->view.kind == NL_SYNTAX_EXPR_CALL &&
                     c->functions[j].body && !c->functions[j].body->foreign &&
-                    nl_array4_word(body->source, n->view.data.call.callee,
+                    nl_source_word(body->source, n->view.data.call.callee,
                                    c->functions[j].name))
                     calls[i * count + j] = true;
     }

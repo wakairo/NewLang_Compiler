@@ -108,7 +108,6 @@ static inline NLCheckStatus nl_control_profile_tree(
         return NL_CHECK_RESOURCE_LIMIT;
     const NLSemanticContext *world =
         f->context == destination ? candidate : f->context;
-    profile->dedicated |= f->array4_read;
     profile->guarded_formal |= nl_usize_has_guarded_arithmetic(f);
     profile->value_expression |= nl_usize_has_ordinary_divrem(f);
     for (size_t i = 0; i < f->count; ++i) {
@@ -201,8 +200,6 @@ static inline NLCheckStatus nl_control_profile_tree(
         profile->dedicated |=
             (node->kind == NL_CHECKED_LOOP && !scalar_loop) ||
             (node->kind == NL_CHECKED_MATCH && !result_match) ||
-            node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR ||
-            node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
             (node->kind == NL_CHECKED_NUMERIC_CONVERSION &&
              !integer_conversion);
     }

@@ -37,7 +37,7 @@ def obey_modes():
             raise OSError(ctypes.get_errno(), 'prctl')
 
 
-def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
+def exercise(compiler, faults, cc, sanitizer, folder):
     folder = Path(folder)
     root = folder.parents[1]
     freeze = json.loads((folder/'freeze.json').read_text())
@@ -93,13 +93,13 @@ def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
             r = run([faults, source, d/'fault.c'])
             require(r.returncode == 0, r)
             report.setdefault('fault_controls', []).append(r.stdout.decode())
-        # A third, explicitly TEST-ONLY Array parser still shares the same sink.
+        # An Array program shares the same sink.
         array = root/'tests/p534/original.nl'
-        ordinary = run([array_compiler, array])
-        r = run([array_compiler, '--emit-c17-to', output, array])
+        ordinary = run([compiler, array])
+        r = run([compiler, '--emit-c17-to', output, array])
         require(ordinary.returncode == 0 and r.returncode == 0 and not r.stdout and
                 not r.stderr and output.read_bytes() == ordinary.stdout, r)
-        report['test_only_array_byte_equal'] = True
+        report['array_byte_equal'] = True
         for name, status in freeze['expectations']['negative'].items():
             if name == 'tests/p685/rich_body.nl':
                 # Keep the frozen snapshot. Exercise the current IF and

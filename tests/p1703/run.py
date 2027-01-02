@@ -6,6 +6,9 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from unit_main import started
+
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1682" / "run.py"))
 run, state = support["run"], support["state"]
@@ -28,7 +31,7 @@ refused = {
 
 def observe(c, name):
     if name == "scalar-control":
-        caller = re.search(rb"^static size_t (nl_qty_fn_\d+)\(void\)$", c, re.M)
+        caller = re.search(rb"^static size_t (nl_fn_\d+)\(void\)$", c, re.M)
         assert caller
         return (b"#include <stdio.h>\n#define main nl_original_main\n" + c +
                 b"\n#undef main\nint main(void)\n{\n" +
@@ -66,7 +69,7 @@ def verify(compiler, sources, raw):
     for name in (*accepted, *variants, *refused):
         work = raw / name
         work.mkdir()
-        source = sources / (name + ".nl")
+        source = started(sources / (name + ".nl"), work)
         status = refused.get(name, 0)
         check = run(work, "check", [compiler, "--check", source], 3 if status == 3 else 0)
         emit = run(work, "emit", [compiler, source], status)

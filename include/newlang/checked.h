@@ -59,12 +59,11 @@ typedef enum {
     /* §5.2 bool result, first_argument/next_argument are actual LTR operands;
      * name is the exact operator span. This grants no memory authority. */
     NL_CHECKED_USIZE_EQUALITY,
-    NL_CHECKED_ARRAY4_CONSTRUCTOR, /* SPECULATIVE typed positional vector */
-    NL_CHECKED_USIZE_ADDITION,     /* genuine LTR usize operands */
-    NL_CHECKED_USIZE_SUBTRACTION,  /* guarded lhs >= rhs, fresh result */
-    NL_CHECKED_USIZE_LESS_THAN,    /* ordinary Copy bool; no privileged proof */
-    NL_CHECKED_USIZE_DIVISION,     /* C1249: name / typed nonzero literal */
-    NL_CHECKED_USIZE_REMAINDER,    /* C1274: name % typed nonzero literal */
+    NL_CHECKED_USIZE_ADDITION,    /* genuine LTR usize operands */
+    NL_CHECKED_USIZE_SUBTRACTION, /* guarded lhs >= rhs, fresh result */
+    NL_CHECKED_USIZE_LESS_THAN,   /* ordinary Copy bool; no privileged proof */
+    NL_CHECKED_USIZE_DIVISION,    /* C1249: name / typed nonzero literal */
+    NL_CHECKED_USIZE_REMAINDER,   /* C1274: name % typed nonzero literal */
     NL_CHECKED_USIZE_MULTIPLICATION, /* known operands, representable product */
     NL_CHECKED_ADDR_FROM_PTR,        /* nominal coordinate without provenance */
     NL_CHECKED_ADDR_EQUALITY,
