@@ -16320,7 +16320,8 @@ static NLCheckedResult loop_operand(Check *check, NLCheckedNodeId id,
     return v.results[0];
 }
 /* A Continue can hand on another owner in this slot. The whole owner has to
- * be in the slot, with the Domain that governs its root. */
+ * be in the slot, with the Domain that governs its root. In a loop inside
+ * another one, that also holds for the same owner in a struct built again. */
 static bool replaceable_owner(const Check *check, const LoopControl *loop,
                               size_t slot, NLValueId value)
 {
@@ -16329,9 +16330,9 @@ static bool replaceable_owner(const Check *check, const LoopControl *loop,
     return !check->loan_in_loop && ordinary_loop_control(loop) &&
            (nl_custody_sum_type(c, type) ||
             (selected_product(c, type) &&
-             !nl_control_same_owner_product(
-                 nl_control_state_context(loop->entry), loop->slots[slot], c,
-                 value)));
+             (loop->parent || !nl_control_same_owner_product(
+                                  nl_control_state_context(loop->entry),
+                                  loop->slots[slot], c, value))));
 }
 
 static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
