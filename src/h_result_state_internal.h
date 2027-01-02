@@ -1,7 +1,6 @@
 #ifndef NEWLANG_H_RESULT_STATE_INTERNAL_H
 #define NEWLANG_H_RESULT_STATE_INTERNAL_H
 #include "function_body_internal.h"
-#include "newlang/array4.h"
 #include "source_internal.h"
 #include "syntax_internal.h"
 
@@ -317,22 +316,10 @@ static bool result_fragment(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->owner_exits_joined);
     PART(f->exit_value_prefix);
     PART(f->branch_fact_prefix);
-    /* The Array read's retained pre-arm world and original capture belong
-     * to this same body. Authenticate their storage before following it. */
-    PART(f->array4_binding);
-    PART(f->array4_issued);
-    PART(f->array4_world);
-    PART(f->array4_more);
-    PART(f->array4_read);
-    PART(f->array4_read_world);
 #undef PART
     return (result_planned_source(c, f->source)
                 ? result_bytes(s, &f->source, sizeof(f->source))
                 : result_source(s, f->source)) &&
-           result_transport_state(s, f, c) &&
-           (!f->array4_issued ||
-            result_bytes(s, f->array4_issued, sizeof(*f->array4_issued))) &&
-           (!f->array4_world || result_world(s, f->array4_world)) &&
-           (!f->array4_read_world || result_world(s, f->array4_read_world));
+           result_transport_state(s, f, c);
 }
 #endif

@@ -929,10 +929,6 @@ p2026_direct_octet_operands.integration	1.48	2.57	7.50
 p2029_post_write_octet.integration	1.38	2.38	6.19
 p2032_registered_writer_octet.integration	3.35	5.88	11.70
 p2038_decoded_readonly_forwarding.integration	2.09	3.59	10.56
-p2045_array4_read.integration	8.21	6.63	21.47
-p2050_array4_present.integration	1.61	2.28	5.71
-p2058_array4_destination.integration	11.20	14.00	28.29
-p2058_array4_destination_rollback.unit	0.06	0.08	0.58
 p2067_ordinary_bool_result.integration	1.58	2.65	5.02
 p2071_bool_call_conditional.integration	3.28	6.15	12.05
 p2073_usize_comparisons.integration	5.95	3.68	8.18
@@ -1260,14 +1256,8 @@ p521_call_evidence.unit	0.03	0.05	0.08
 p521_copy_call_composition_native.integration	9.68	11.47	10.19
 p521_identity_poison.unit	0.09	0.20	0.26
 p521_oom.unit	0.04	0.05	0.31
-p534_array_native.integration	1.74	3.18	3.30
-p534_issuer_fault.unit	0.00	0.01	0.02
 p534_oom.unit	0.01	0.01	0.06
-p534_source_owned.unit	0.00	0.01	0.03
-p541_array_native.integration	4.12	4.87	3.30
-p541_issuer_fault.unit	0.02	0.08	0.04
 p541_oom.unit	0.02	0.02	0.09
-p541_source_owned.unit	0.01	0.01	0.03
 p572_source_oom.unit	0.09	0.13	0.90
 p572_three_node_fault.unit	0.08	0.14	0.20
 p572_three_node_native.integration	0.30	0.41	1.32
@@ -1384,10 +1374,7 @@ p761_tuning_t_first_oom.unit	0.42	0.61	2.79
 p761_tuning_t_first_proof.unit	0.01	0.01	0.05
 p761_uncalled.unit	0.00	0.01	0.05
 p791_issuer_oom.unit	0.01	0.01	0.09
-p791_normal_cli.integration	0.77	1.33	3.92
-p791_one_owned.unit	0.00	0.01	0.03
 p791_parser_oom.unit	0.00	0.00	0.02
-p791_two_owned.unit	0.00	0.01	0.04
 p7_boundary.unit	0.01	0.01	0.03
 p7_failure.unit	0.02	0.01	0.10
 p7_identity.unit	0.00	0.01	0.02

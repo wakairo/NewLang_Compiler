@@ -5,7 +5,11 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "support"))
+from unit_main import started
 
 p = argparse.ArgumentParser()
 p.add_argument("compiler")
@@ -42,10 +46,10 @@ for name, contract in oracle.items():
     stem = pathlib.Path(name).stem
     raw = a.raw / (stem + ".c") if a.raw else out / (stem + ".c")
     if not a.raw:
-        run(stem + "-emit", [a.compiler, "--emit-c17-to", raw, a.source / name])
+        run(stem + "-emit", [a.compiler, "--emit-c17-to", raw, started(a.source / name, out)])
     data = raw.read_bytes()
-    helper = re.findall(rb"static size_t nl_qty_fn_(\d+)\(size_t", data)
-    caller = re.findall(rb"static size_t nl_qty_fn_(\d+)\(void\)", data)
+    helper = re.findall(rb"static size_t (nl_fn_\d+)\(const size_t[^)]*\)\n\{", data)
+    caller = re.findall(rb"static size_t (nl_fn_\d+)\(void\)\n\{", data)
     if len(helper) not in (1, 2) or len(caller) != 1:
         raise RuntimeError("missing genuine typed call/return")
     # Preserve the emitted source composition. Runtime argv is passed through
@@ -61,12 +65,12 @@ for name, contract in oracle.items():
         '    if (argc != (int)(sizeof(expected)/sizeof(*expected)) + 1) return 1;\n'
         '    for (int i = 1; i < argc; ++i) {\n'
         '        size_t input = (size_t)strtoumax(argv[i], NULL, 10);\n'
-        '        size_t first = nl_qty_fn_' + helper[0].decode() + '(input);\n'
-        '        size_t actual = nl_qty_fn_' + second + '(first);\n'
+        '        size_t first = ' + helper[0].decode() + '(input);\n'
+        '        size_t actual = ' + second + '(first);\n'
         '        printf("input=%zu result=%zu\\n", input, actual);\n'
         '        if (actual != expected[i-1]) return 2;\n'
         '    }\n'
-        '    size_t caller = nl_qty_fn_' + caller[0].decode() + '();\n'
+        '    size_t caller = ' + caller[0].decode() + '();\n'
         '    printf("caller=%zu\\n", caller);\n'
         '    return caller == ((size_t)UINTMAX_C(' + str(contract["main_result"]) + ')) ? 0 : 3;\n}\n')
     for opt in ([a.opt] if a.opt else ["0", "2"]):

@@ -19,6 +19,7 @@
 | E7 | §§13.5c、19.2–19.5、25.2a、25.2b、34.6、34.11 | `consume_array` を選びながら、それが要る唯一の値（non-Copy の要素を持つ Array）の構築を §25.2b と §34.6 が Deferred としている | `consume_array` と、その引数にだけ現れる callable block の source を Deferred とする。non-Copy の要素を持つ Array の構築を選ぶ版で、一緒に選ぶ。意味条件の文は残す | **版を狭めた**（[オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8151781184)）。今の版では、それが要る値を作れない。書けなくなる計算は無い（span と `loop` で書ける）。受理していた source も無い |
 | E8 | §§28.7–9、34.8 | §28.7 が単位内の本体利用を認めていることと、§34.8 の非循環呼出しの下限との関係を書いていない | 非循環の既知の Pank 直接呼出しでは、§28.7 の同じ意味的コンパイル単位で本体が利用可能な通常のコンパイルを適合判定の対象とし、その本体又は同じ判定に十分な情報を用いて下限を満たしてよい。本体の参照を省く方式は、§28.8 の呼出し境界の情報と互換性条件に従う。 | §28.7 の適用と、本体を要約へ置き換える際の下限の維持を明記。循環呼出しは §34.8 の型と保守的条件で判定する。 [Mの裁定](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/README.md) · [互換性に関するオーナー追記](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8206357284) |
 | E9 | §§16.3.7、16.4、17.1、26.26a | 積の field に置ける型の一覧に、`HeapArray<T>` を持つ積と、自分への link を持つ積が無い。§3.2c は「積を通して内包する」形を前提にした文を持つ。§17.1 の借り方と §26.26a の「持ち主の値」も、一段の積だけを書く | `HeapArray<T>` だけを責務として持つ完成した積と、§16.3 の自分への link を持つ完成した積を、別の積の field に置ける。責務、全体の移転、部分移動の禁止、`ptr` の由来の規則は、外の積にそのまま掛かる。内側の積を借りる形（§17.1）と、外の積を直和で運ぶ形（§26.26a）も、深さで決めない | **版は書いていなかった。後で決めた**（[C](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270134835) と [追加](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270291389) ）。実装は先に受理していた。§16.4 が field として Deferred とする直和、`ptr`、Array は変わらない |
+| E10 | §§10、10.2 | `ptr` が読み書きの権利を運ぶことを、§14.2 が「ptr token が保持する access evidence」と触れるだけで、`ptr` の性質と `ref` から `ptr` を作る規則に書いていない | `initialize` が返した `ptr` は元の領域の権利を、`ref` から作った `ptr` は元の `ref` の mode に従う権利を持つ。その `ptr` から、元の mode を超える `ref` は作れない。写し、移転、合流、関数の呼出しは、この権利を増やさない | 変わらない。**版は書いていなかった。** 実装は前から断る。くり返しで持ち主を取り替えた時だけ通した不具合は [#2684](https://github.com/wakairo/NewLang_Compiler/issues/2684) で直した（[C](https://github.com/wakairo/NewLang_Compiler/issues/2687#issuecomment-8298012763)） |
 
 **E7 で、適合の表の分母を99行から98行へ減らした。達成した行が増えたのではない。** 達成は、減らす前も後も94行である（main `8df83439`、[測定](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8151593370)）。
 
@@ -48,10 +49,11 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A16 | 生きている二つの持ち主の一つを、`if` の腕の末尾で選んで返す形 | §18.1e（§34.2） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8119178097) |
 | A17 | 循環する関数の呼出しの解析の下限と、深さの上限 | §34.8（§§27.5、29） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8120690124) |
 | A19 | 腕や周の中で変えた・組み直した・作り直した・新しく作った持ち主と、異なる持ち主を、IF・MATCH・`break`・`continue`・`return` で選んで渡す形 | §§18.1e、34.2、34.9 | オーナー（ [3形](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8281066126) ）と [C](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281433395) |
+| A20 | `HeapArray<T>` と、それを持つ積を、`loop` の仮引数で運び、取り替える形 | §3.2c（§§18.1e、34.6、34.9） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8297713164)。積も含む読みと、入替えの後の `continue` の一文は [C](https://github.com/wakairo/NewLang_Compiler/issues/2688#issuecomment-8298013050) |
 
 A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。その Deferred の文は、A19 で外した。
 
-A10〜A17 と A19 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
+A10〜A17、A19、A20 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
 
 ### 追加の中の直し（本文に反映済み）
 
@@ -68,6 +70,8 @@ A10〜A17 と A19 は、版の適合の残りに数えない。A18 の番号は�
 | 影響する版 | 起きたこと | 直した版 | 利用者がすること |
 | --- | --- | --- | --- |
 | main `73012644`（2026-12-27）から `1eeda388` まで。`compiler-minus-0.7`（`e3295614`）を含む。長さの種類は `73012644` から、関係の種類は `8d58c902`（2026-12-29）から（ [調べ方と限界](https://github.com/wakairo/NewLang_Compiler/issues/2670#issuecomment-8281481259) ） | 合流とくり返しの後に、成り立たない事実を残した。`HeapArray` を入れ替えた後の古い長さと、くり返しで変わる値どうしの関係の2種類。範囲外の読取りをするプログラムを受理した（ [#2670](https://github.com/wakairo/NewLang_Compiler/issues/2670) ） | main `62e6b4e3` 以後 | 更新し、前の版で受理した結果を全部検査し直す。それまでは、この2つの形を含む受理を、メモリと算術の安全の根拠にしない |
+| PR 2691（#2596）より前の main。`compiler-minus-0.7` と `0.7.1` を含む | `Array<Option<u8>,4>` を借りた中で、`array_element(r, usize(1))` の形を受理した。§25.2 は、この書き方を公開していない | PR 2691 以後は断る | `element(array_span(r), usize(1))` と書く。自分で宣言した `array_element` という関数は、今までどおり使える |
+| 同じ | `unit` でない結果を返す `main` を持つ unit から、本体の形によっては、結果を捨てる実行プログラムを作った。§28.1 の入口は `fn main() -> unit` だけである | PR 2691 以後は、実行するプログラムのCを作る時に断る。`--check` と、`export(c)` の成果物は変わらない | `main` の結果を `unit` にする。値を確かめるなら `assert` を使う |
 
 ## 言い換えだけの変更
 

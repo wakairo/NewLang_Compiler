@@ -22,7 +22,7 @@ add_test(NAME p1499_current_result_tamper.unit COMMAND p1499_probe attack
 add_test(NAME p1499_selected_oom.unit COMMAND p1499_probe oom
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1499/A-offset-composition.nl")
 add_test(NAME p1499_named_no_clobber.unit COMMAND p1499_probe named
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1499/A-offset-composition.nl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1499/A-offset-composition-program.nl"
     "${CMAKE_CURRENT_BINARY_DIR}/p1499-named-output.c")
 set_tests_properties(p1499_current_result_tamper.unit p1499_selected_oom.unit
     p1499_named_no_clobber.unit PROPERTIES RUN_SERIAL TRUE)

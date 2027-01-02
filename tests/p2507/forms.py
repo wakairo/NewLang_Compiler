@@ -31,6 +31,9 @@ MAYBE = f"c: bool, n: usize) -> Option<{HEAP}>"
 UNIT = main_of("unit;")
 
 ACCEPTED = {
+    "loop-parameter": main_of(A, "let b = loop (x = a) { break x; };", "release_heap(b);"),
+    "loop-struct": TEXT + main_of(A, PACK, "let z = loop (x = t) { break x; };",
+                                  "let Text { data, used } = z;", "release_heap(data);"),
     "option-local": END + main_of(
         "let o = try_heap_array<u8>(usize(3));", "end(o);"),
     "option-argument": END + main_of(
@@ -244,11 +247,6 @@ REFUSED = {
         "let o = try_heap_array<u8>(usize(3));",
         "loan_read(o) { |r| match r { None => { unit }, Some(a) => { unit }, } };",
         "end(o);"), "HEAP-ARRAY-TARGET"),
-    "loop-parameter": (main_of(A, "let b = loop (x = a) { break x; };", "release_heap(b);"),
-                       "HEAP-ARRAY-LOOP-PARAMETER"),
-    "loop-struct": (TEXT + main_of(A, PACK, "let z = loop (x = t) { break x; };",
-                                   "let Text { data, used } = z;", "release_heap(data);"),
-                    "HEAP-ARRAY-LOOP-PARAMETER"),
     "array-of": (f"fn f(x: Array<{HEAP},1>) -> unit {{ unit }}\n" + UNIT,
                  "ARRAY-ELEMENT-LAYOUT"),
     "generic": ("struct Octet<T> { marker: u8, value: T }\n"

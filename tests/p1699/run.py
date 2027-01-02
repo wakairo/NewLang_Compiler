@@ -6,6 +6,9 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from unit_main import started
+
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1682" / "run.py"))
 run, state = support["run"], support["state"]
@@ -29,10 +32,10 @@ rejected = {
 
 def native_observer(c, name):
     scalar = name == "scalar-addition"
-    helper = re.search(rb"^static size_t (nl_qty_fn_\d+)\(size_t ", c, re.M)
+    helper = re.search(rb"^static size_t (nl_(?:qty_)?fn_\d+)\((?:const )?size_t ", c, re.M)
     entry = re.search(
         rb"^static " + (rb"size_t" if scalar else rb"void") +
-        rb" (nl_qty_fn_\d+)\(void\)\n\{\n", c, re.M,
+        rb" (nl_(?:qty_)?fn_\d+)\(void\)\n\{\n", c, re.M,
     )
     assert entry and (helper if name != "known-product" else not helper)
     if not scalar:
@@ -78,6 +81,8 @@ def verify(compiler, sources, observer, raw):
         work.mkdir()
         source = sources / (name + ".nl")
         status = rejected.get(name, 0)
+        if not status:
+            source = started(source, work)
         check = run(work, "check", [compiler, "--check", source], 3 if status == 3 else 0)
         emit = run(work, "emit", [compiler, source], status)
         target, absent = work / "existing.c", work / "absent.c"
