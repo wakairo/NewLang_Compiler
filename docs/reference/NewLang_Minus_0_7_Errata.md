@@ -20,7 +20,7 @@
 | E8 | §§28.7–9、34.8 | §28.7 が単位内の本体利用を認めていることと、§34.8 の非循環呼出しの下限との関係を書いていない | 非循環の既知の Pank 直接呼出しでは、§28.7 の同じ意味的コンパイル単位で本体が利用可能な通常のコンパイルを適合判定の対象とし、その本体又は同じ判定に十分な情報を用いて下限を満たしてよい。本体の参照を省く方式は、§28.8 の呼出し境界の情報と互換性条件に従う。 | §28.7 の適用と、本体を要約へ置き換える際の下限の維持を明記。循環呼出しは §34.8 の型と保守的条件で判定する。 [Mの裁定](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/README.md) · [互換性に関するオーナー追記](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8206357284) |
 | E9 | §§16.3.7、16.4、17.1、26.26a | 積の field に置ける型の一覧に、`HeapArray<T>` を持つ積と、自分への link を持つ積が無い。§3.2c は「積を通して内包する」形を前提にした文を持つ。§17.1 の借り方と §26.26a の「持ち主の値」も、一段の積だけを書く | `HeapArray<T>` だけを責務として持つ完成した積と、§16.3 の自分への link を持つ完成した積を、別の積の field に置ける。責務、全体の移転、部分移動の禁止、`ptr` の由来の規則は、外の積にそのまま掛かる。内側の積を借りる形（§17.1）と、外の積を直和で運ぶ形（§26.26a）も、深さで決めない | **版は書いていなかった。後で決めた**（[C](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270134835) と [追加](https://github.com/wakairo/NewLang_Compiler/issues/2662#issuecomment-8270291389) ）。実装は先に受理していた。§16.4 が field として Deferred とする直和、`ptr`、Array は変わらない |
 | E10 | §§10、10.2 | `ptr` が読み書きの権利を運ぶことを、§14.2 が「ptr token が保持する access evidence」と触れるだけで、`ptr` の性質と `ref` から `ptr` を作る規則に書いていない | `initialize` が返した `ptr` は元の領域の権利を、`ref` から作った `ptr` は元の `ref` の mode に従う権利を持つ。その `ptr` から、元の mode を超える `ref` は作れない。写し、移転、合流、関数の呼出しは、この権利を増やさない | 変わらない。**版は書いていなかった。** 実装は前から断る。くり返しで持ち主を取り替えた時だけ通した不具合は [#2684](https://github.com/wakairo/NewLang_Compiler/issues/2684) で直した（[C](https://github.com/wakairo/NewLang_Compiler/issues/2687#issuecomment-8298012763)） |
-| E11 | §34.8（§13.8） | §13.8 の `loan_read_ptr(p)` は、`p` が仮引数の時に、先が局所の変数であることを誰が示すかを書いていない。§34.8 の下限に入るかも決まらない | 仮引数で受け取った `ptr` を `loan_read_ptr` で借りる関数は、§34.8 の下限に含めない | 変わらない。**版は書いていなかった。後で決めた**（[オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2596#issuecomment-8302619414)）。実装は前から断る。呼ぶ側で借りて `ref<read,T>` を渡せば、同じ計算を書ける |
+| E11 | §34.8（§13.8） | §13.8 の `loan_read_ptr(p)` は、`p` が仮引数の時に、先が局所の変数であることを誰が示すかを書いていない。仮引数の `ref` から `ptr` を作った時も同じである。§34.8 の下限に入るかも決まらない | 仮引数で受け取った `ptr`、又は仮引数の `ref` から作った `ptr` を `loan_read_ptr` で借りる関数は、§34.8 の下限に含めない | 変わらない。**版は書いていなかった。後で決めた**（[オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2596#issuecomment-8302619414)）。仮引数の `ref` から作った `ptr` は、先がヒープの根でもあり得る同じ理由で足した。実装は前からどちらも断る。受け取った `ref` をそのまま読むか、呼ぶ側で借りて `ref<read,T>` を渡せば、同じ計算を書ける |
 
 **E7 で、適合の表の分母を99行から98行へ減らした。達成した行が増えたのではない。** 達成は、減らす前も後も94行である（main `8df83439`、[測定](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8151593370)）。
 
@@ -60,7 +60,7 @@ A10〜A17、A19〜A21 は、版の適合の残りに数えない。A18 の番号
 ### 追加の中の直し（本文に反映済み）
 
 - **A8、§31.2 の重なり：** [決まった文](https://github.com/wakairo/NewLang_Compiler/issues/2535#issuecomment-8088585167) に替えた（`a592c123`）。
-- **E4 と A6、`ref` の仮引数の範囲：** 「一般の ref formal」が何を指すかを §18.1a の1か所に書き、§§25.2b と 34.6 はそこを指す。選ぶ範囲は変わらない。main `5c39e197` は、固定 Array への `ref` を、§31.1 の範囲より広く受理する（要素が積、固定 Array、`Option<u8>` の時と、個数が0の時）。広い分は、この版の約束ではない。
+- **E4 と A6、`ref` の仮引数の範囲：** 「一般の ref formal」が何を指すかを §18.1a の1か所に書き、§§25.2b と 34.6 はそこを指す。選ぶ範囲は変わらない。main `7d3e04ad` は、固定 Array への `ref` を、§31.1 の範囲より広く受理する（要素が積、固定 Array、`Option<u8>` の時と、個数が0の時）。`unit` への `ref` も受理する。広い分は、この版の約束ではない。逆に、`Allocation`、`Storage`、`LifetimeDomain` を持つ完成した積への `ref` は、E4 の文が選ぶが、同じ main は断る。仕様は狭めず、実装の未達とする。
 
 ## 実装の不具合の知らせ
 
