@@ -1619,11 +1619,14 @@ static bool symbolic_owner_pointer(const Check *check,
 }
 
 /* The first use of a symbolic root shows which Domain formal governs it. Its
- * fields live and end with the root. */
+ * fields, and what a field of a sum type holds, live and end with the root. */
 static void govern_parts(NLSemanticContext *c, NLPlaceId place,
                          NLDomainId domain)
 {
     c->places[place - 1].governing_domain = domain;
+    const NLOccurrenceId held = c->places[place - 1].payload_occurrence;
+    if (held)
+        govern_parts(c, c->occurrences[held - 1].payload_place, domain);
     for (size_t i = 0; i < c->places[place - 1].fixed_field_count; ++i)
         govern_parts(c, c->places[place - 1].fixed_fields[i], domain);
 }
