@@ -318,6 +318,17 @@ static void premise_quiet(const NLSemanticContext *c, NLDomainId domain)
                                  .a = name_of_domain(c, domain)});
 }
 
+/* Whether the definition changed, on some way, what this pointer leads to. The
+ * root can be new here all the same: an arm that ended knew it, or a call. */
+static bool name_changed(const NLSemanticContext *c, size_t name)
+{
+    const Effect *e = c->summaries->log.newest;
+    const size_t since = c->summaries->draft->since;
+    while (e && e->last > since && e->name != name)
+        e = e->older;
+    return e && e->last > since;
+}
+
 /* `pointer` leads to this new root, which only the caller knows. */
 static void premise_link(NLSemanticContext *c, NLValueId pointer,
                          NLDomainId domain, bool write, NLPlaceId root)
@@ -330,6 +341,8 @@ static void premise_link(NLSemanticContext *c, NLValueId pointer,
     premise_root(c, root, domain, DOOR_LINK);
     if (write)
         premise_root(c, root, domain, DOOR_WRITE);
+    if (name && name_changed(c, name))
+        premise_unnamed(c, DOOR_LOOSE, "a pointer is followed twice");
     if (name)
         name_parts(c, s,
                    (Named){.how = NAMED_TARGET,

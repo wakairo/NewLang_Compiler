@@ -9287,12 +9287,14 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
                                   check->function_scope_floor),
               syntax->span))
         return 0;
-    if (!end_bindings(check, check->function_binding_floor, syntax->span) ||
-        !end_operands(check, NULL, value.results, value.result_count,
+    if (!end_bindings(check, check->function_binding_floor, syntax->span))
+        return 0;
+    /* What an arm only assumed to be there is no operand. */
+    forget_assumed(check->context, check->function_place_floor);
+    if (!end_operands(check, NULL, value.results, value.result_count,
                       syntax->span))
         return 0;
     leave_borrowed_arms(check, NULL);
-    forget_assumed(check->context, check->function_place_floor);
     NLCheckStatus status =
         nl_sem_function_exit(check->context, check->function_scope_floor,
                              check->function_place_floor);

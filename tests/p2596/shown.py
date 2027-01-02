@@ -137,6 +137,33 @@ ACCEPTED["a pointer is stored, and followed by the same function"] = program(
     asks("g(y, y, s)", 3), functions=ALL + CHANGED)
 REFUSED["a pointer that has ended is stored, and followed by the same function"] = (
     program(release("x") + f"let v = {under('g(y, x, s)')};", release("y"), ALL + CHANGED), "P3-STALE-POINTER")
+# The same where only an arm, a round of a loop or a call knew the place that it changed, and q is followed again.
+TO = "let w = ref_from_ptr(write, q, d); store(w@next, LINK::Some(p));".replace("LINK", LINK)
+WITHIN = {
+    "an arm": f"if (c) {{ {TO} unit }} else {{ unit }};",
+    "the other arm": f"if (n < usize(1)) {{ unit }} else {{ {TO} unit }};",
+    "an arm of an arm": f"if (c) {{ if (c) {{ {TO} unit }} else {{ unit }}; unit }} else {{ unit }};",
+    "an arm of a match": f"match m {{ None => {{ {TO} unit }}, Some(z) => {{ unit }}, }};",
+    "an arm beside a return": f"if (c) {{ {TO} unit }} else {{ return unit; }};",
+    "a call": "join(q, p, d);",
+    "a call in an arm": "if (c) { join(q, p, d); unit } else { unit };",
+}
+for where, change in WITHIN.items():
+    functions = ALL + (f"fn f(p: ptr<Node>, q: ptr<Node>, m: {LINK}, n: usize, c: bool, {READ}) -> unit "
+                       f"{{ {change} set_far(q, n, d) }}\n")
+    after = f"let o = {under(f'f(y, x, {NONE}, usize(9), true, s)')}; " + under(
+        "let r = ref_from_ptr(read, y, s); let e = read(r@a); %s") + ";"
+    ACCEPTED[f"a pointer is stored in {where}, and followed after it"] = program(
+        after % "assert(e == usize(9))", functions=functions)
+    REFUSED[f"a pointer is stored in {where}, and the root that it leads to is taken to be as before"] = (
+        program(after % "let m = usize(3) - e; unit", functions=functions), "USIZE-SUBTRACTION-UNDERFLOW")
+# The body is opened for a loop as well, and its check does not follow such a link.
+ROUND = ALL + (f"fn f(p: ptr<Node>, q: ptr<Node>, n: usize, {READ}) -> unit {{ loop (i = u8(0)) {{ if (i < u8(1)) "
+               f"{{ {TO} continue(i + u8(1)); }} else {{ break unit; }} }}; set_far(q, n, d) }}\n")
+REFUSED["a pointer is stored in a loop, and followed after it"] = (program(
+    f"let o = {under('f(y, x, usize(9), s)')}; " + under(
+        "let r = ref_from_ptr(read, y, s); let m = usize(3) - read(r@a); unit") + ";", functions=ROUND),
+    "P3-UNKNOWN-PROVENANCE")
 # The callee follows p. So the caller knows from then on that p is under d, as it would after a walk of the body.
 for call in ("at(p, s)", f"maybe({LINK}::Some(p), s)", "set(p, usize(1), s)"):
     REFUSED[f"{call}, and then its Domain ends"] = (program("", functions=ALL + (
@@ -220,6 +247,45 @@ for how, value in (("true", 2), ("false", 1)):
         f"let root = {under(f'initialize(place, Node {{ a: usize(3), next: {NONE} }}, s)', 'life')}; "
         f"let v = renew(Box {{ root: root, room: room }}, true, {how}, life); "
         f"assert(v == usize({value})); unit }}, }} }}\n")
+# A call that needs the body also walks the arm that no run enters. What that arm takes to be there ends with a return.
+ACCEPTED["a return in an arm that no run enters"] = program(
+    f"let o = {under(f'early(x, {NONE}, true, s)')};", functions=ALL + (
+        f"fn early(p: ptr<Node>, m: {LINK}, c: bool, {READ}) -> unit {{ let w = ref_from_ptr(write, p, d); "
+        f"store(w@next, {LINK}::Some(p)); match read(w@next) {{ None => {{ match m {{ None => {{ unit }}, "
+        "Some(z) => { if (c) { return unit; } else { unit }; unit }, }; unit }, Some(z) => { unit }, }; unit }\n"))
+# The same walk, where that arm takes one of two links. The C of it came out for no such call.
+TAKEN = HEAD + AT + f"""fn late(q: ptr<Node>, m: {LINK}, {READ}) -> unit {{
+    match m {{
+        None => {{
+            match {{ let r = ref_from_ptr(read, q, d); read(r@next) }} {{
+                None => {{ unit }}, Some(z) => {{ unit }},
+            }}; unit
+        }},
+        Some(z) => {{ let w = ref_from_ptr(write, z, d); unit }},
+    }}; unit
+}}
+fn put(p: ptr<Node>, m: {LINK}, c: bool, {READ}) -> unit {{
+    if (c) {{ unit }} else {{ let w = ref_from_ptr(write, p, d); let o = replace(w@next, m); unit }}; unit
+}}
+"""
+
+
+def node(name, last, rest, to=NONE):
+    """A root, or the end of those before it."""
+    return (f"match try_allocate_one<Node>() {{ None => {{ {last} unit }}, Some(g) => {{ "
+            "let OneBacking { allocation: o%s, raw: r } = g; let e = into_slot<Node>(r); " % name
+            + f"let {name} = {under(f'initialize(e, Node {{ a: usize(0), next: {to} }}, s)')}; {rest} }}, }}")
+
+
+LIBRARY = TAKEN + "export(c) fn go() -> unit { let d1 = lifetime_domain(); " + node("x", "", node(
+    "y", release("x"), node("z", release("x") + release("y"), (
+        f"let m = if (false) {{ {LINK}::Some(z) }} else {{ {NONE} }}; "
+        + under(f"late(x, {LINK}::Some(x), s)") + "; " + under("put(y, m, false, s)") + "; "
+        + under(f"late(y, {LINK}::Some(x), s)") + "; let v = match "
+        + under("let r = ref_from_ptr(read, x, s); read(r@next)")
+        + f" {{ None => {{ usize(0) }}, Some(h) => {{ {under('at(h, s)')} }}, }}; "
+        + release("x") + release("y") + release("z"))), f"{LINK}::Some(x)")) + (
+            "; finalize_domain(d1) }\nfn main() -> unit { unit }\n")
 # These premises are of a function that receives a pointer to follow, or a Domain. C has neither to hand on.
 BYTES = """export(c) fn count(nonnull s: span<read,byte>) -> usize { len(s) }
 export(c) fn write(nonnull s: ref<write,byte>) -> unit { store(s, byte(u8(1))) }
@@ -248,6 +314,10 @@ if __name__ == "__main__":
             for name, (text, code) in REFUSED.items():
                 checked = compile_(newlangc, text, "--check")
                 assert checked.returncode == 3 and f"[{code}]" in checked.stderr, (name, checked)
+            made = compile_(newlangc, LIBRARY, "--emit-c-library", str(generated.with_suffix("")))
+            assert made.returncode == 0, made.stderr
+            subprocess.run([cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-c", str(generated), "-o", str(native)],
+                           check=True)
         told = compile_(compilers[0], ALL + BOTH + BYTES + "fn main() -> unit { unit }\n", "--audit-summaries")
         shown = {x["function"]: x["shown"] for x in map(json.loads, told.stdout.splitlines()) if "function" in x}
         assert shown == dict.fromkeys(("main", "count", "write"), False) | dict.fromkeys(
