@@ -18785,9 +18785,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool outer = unreached && premises_unreached(c, true);
     /* The checked terminal arm already owns its projected exits. */
     NLCheckedNodeId body =
-        result_match || custody_case
-            ? replay_branch_state(&chosen, chosen_arm->data.arm.body)
-            : expression(&chosen, chosen_arm->data.arm.body);
+        replay_branch_state(&chosen, chosen_arm->data.arm.body);
     if (unreached)
         (void)premises_unreached(c, outer);
     if (body == 0)

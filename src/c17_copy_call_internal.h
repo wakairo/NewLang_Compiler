@@ -2696,6 +2696,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     if (!nl_ordinary_sum_type(f->context, type))
         return false;
+    /* CHECK followed the known variant, and its arm leaves. Another arm would
+     * complete, but no run enters it, so nothing here continues after it. */
+    const bool left =
+        !borrowed && match->terminates && match->normal_arms && value.variant;
     const NLTypeEntry *sum = &f->context->types[type - 1];
     if (borrowed && !sum->view.is_copy && mode.access != NL_ACCESS_READ)
         return false;
@@ -2738,7 +2742,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !optional_custody)
         return false;
     plan->custody_sites += custody_case || optional_custody;
-    if (!borrowed && !joined_change &&
+    if (!borrowed && !joined_change && !left &&
         (match->normal_arms == 1 || owned_replay)) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, match->tail);
         if (!replay || replay->kind != NL_CHECKED_BLOCK || replay->terminates ||
@@ -2799,8 +2803,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             root->result_count != block->result_count ||
             !copy_call_same_result(root->results[0], block->results[0]) ||
             !copy_call_same_result(root->returned, block->returned) ||
-            (!root->terminates && (root->type != match->type ||
-                                   root->result_count != match->result_count)))
+            (!root->terminates &&
+             (left ? root->variant == value.variant
+                   : root->type != match->type ||
+                         root->result_count != match->result_count)))
             return false;
         if (!root->terminates)
             sides[normal] = copy_call_arm_edge(arm, root);
@@ -2871,7 +2877,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         plan->visible_count = branch.first_local;
     }
-    return match->normal_arms == normal && match->terminates == (normal == 0) &&
+    return match->normal_arms == normal &&
+           match->terminates == (left || normal == 0) &&
            (!custody_result ||
             copy_call_selected_custody(f->context, match->results[0], sides,
                                        normal));
@@ -5533,9 +5540,21 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
              !copy_call_emit_value(stream, arm, body->tail, inside, plan) ||
              fputs(";\n", stream) < 0))
             return false;
-        if ((!in_loop && !root->terminates &&
-             (!v0_indent(stream, inside) || fputs("break;\n", stream) < 0)) ||
-            !v0_indent(stream, depth) || fputs("}\n", stream) < 0)
+        /* No run enters an arm that completes where the match does not. */
+        if (node->terminates && !root->terminates) {
+            if ((root->result_count && body->type != plan->unit &&
+                 (!v0_indent(stream, inside) || fputs("(void)", stream) < 0 ||
+                  !copy_call_emit_value(stream, arm, body->tail, inside,
+                                        plan) ||
+                  fputs(";\n", stream) < 0)) ||
+                !v0_indent(stream, inside) || fputs("abort();\n", stream) < 0)
+                return false;
+        } else if ((!in_loop && !root->terminates &&
+                    (!v0_indent(stream, inside) ||
+                     fputs("break;\n", stream) < 0))) {
+            return false;
+        }
+        if (!v0_indent(stream, depth) || fputs("}\n", stream) < 0)
             return false;
     }
     if (in_loop)
