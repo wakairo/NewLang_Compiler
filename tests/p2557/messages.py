@@ -77,6 +77,7 @@ LIMITS = {
                    lets(1500), 1, lets(1300), lets(1300) + lets(1300, "g")),
     "nodes": ("the source has more than 65536 syntax nodes", long(110), 109, long(108), None),
 }
+NO_ENTRY = "executable requires fn main() -> unit; --emit-c-library makes a C library of export(c) functions"
 ENTRY = "a program starts at fn main() -> unit, and this main returns another type"
 failures = []
 
@@ -116,10 +117,21 @@ def entry(result):
         failures.append(f"main of {result[0]}: {code} {refused}: {first[:300]}")
 
 
+def no_entry(text):
+    """A file of functions is a library, and the message says how to make one."""
+    code, _ = run(text, "--check")
+    refused, error = run(text)
+    if code or refused != 4 or "[C17-ENTRY-SIGNATURE]: " + NO_ENTRY not in error:
+        failures.append(f"without a main: {code} {refused}: {error[:300]}")
+
+
 with ThreadPoolExecutor() as pool:
     list(pool.map(limit, LIMITS))
     list(pool.map(entry, (("bool", "true"), ("u8", "u8(3)"), ("i32", "i32(3)"), ("u32", "u32(3)"))))
 accepted("main of unit", MAIN)
+for functions in ("fn f(n: u8) -> u8 { n }\n", "export(c) fn f(n: u8) -> u8 { n }\n",
+                  "sum S { A, B(u8) }\nfn f(s: S) -> u8 { match s { A => { u8(0) }, B(n) => { n }, } }\n"):
+    no_entry(functions)
 print(*failures, sep="\n")
 print(f"{len(LIMITS)} limits, {len(failures)} failures")
 sys.exit(bool(failures))
