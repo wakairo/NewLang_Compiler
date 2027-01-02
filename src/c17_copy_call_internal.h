@@ -140,6 +140,22 @@ static bool copy_call_domain_read_type(const NLSemanticContext *c,
            ref.target == nl_semantic_domain_type(c);
 }
 
+/* The authority to end what a Domain governs. */
+static bool copy_call_ending_type(const NLSemanticContext *c, NLTypeId type)
+{
+    NLSemanticTypeView ref;
+    return nl_semantic_type_view(c, type, &ref) && ref.kind == NL_TYPE_REF &&
+           ref.is_exclusive && ref.access == NL_ACCESS_READ &&
+           ref.target == nl_semantic_domain_type(c);
+}
+
+/* A checked Domain loan has no runtime representation. */
+static bool copy_call_domain_token(const NLSemanticContext *c, NLTypeId type)
+{
+    return copy_call_domain_read_type(c, type) ||
+           copy_call_ending_type(c, type);
+}
+
 static bool copy_call_context(const NLSemanticContext *c)
 {
     return c && c->functions && c->types &&
@@ -267,6 +283,38 @@ static NLDomainId copy_call_domain_witness(const CopyCallFrame *frame,
                 plan->incarnation == ref.incarnation &&
                 plan->scope == ref.scope)
                 return loan->grant_domain;
+        }
+    return 0;
+}
+
+/* An ending authority is a child of the exclusive loan that it came from, or of
+ * another child of that loan (§12.1). */
+static NLDomainId copy_call_ending_witness(const CopyCallFrame *frame,
+                                           const NLCheckedNodeView *node)
+{
+    const NLSemanticContext *c = frame->fragment->context;
+    NLSemanticValueView value;
+    if (!node || node->kind != NL_CHECKED_IDENTIFIER ||
+        (node->value_use != NL_VALUE_REBORROWED &&
+         node->value_use != NL_VALUE_CONSUMED) ||
+        !copy_call_ending_type(c, node->type) ||
+        !copy_grant_package(c, node, &value) || value.reference_count ||
+        value.reference.provenance != NL_PROVENANCE_VALID ||
+        value.reference.occurrence_dependency)
+        return 0;
+    const NLReferenceFacts ref = value.reference;
+    for (; frame; frame = frame->outer ? frame->outer : frame->caller)
+        for (const CopyCallLoan *loan = frame->loan; loan; loan = loan->outer) {
+            const NLCheckedLoanPlan *plan = &loan->node->loan;
+            if (!loan->grant_domain || !plan->is_exclusive ||
+                plan->place != ref.place ||
+                plan->incarnation != ref.incarnation)
+                continue;
+            NLSemanticScopeView scope;
+            for (NLScopeId at = ref.scope;
+                 at && nl_semantic_scope_view(c, at, &scope); at = scope.parent)
+                if (at == plan->scope)
+                    return loan->grant_domain;
         }
     return 0;
 }
@@ -508,7 +556,8 @@ static bool copy_call_scoped_value(const CopyCallFrame *frame,
 {
     return copy_call_aggregate_reference(frame, node, value) ||
            ((copy_grant_ref_domain(frame, node) ||
-             copy_call_domain_witness(frame, node)) &&
+             copy_call_domain_witness(frame, node) ||
+             copy_call_ending_witness(frame, node)) &&
             copy_grant_package(frame->fragment->context, node, value));
 }
 
@@ -4148,6 +4197,8 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                                   const NLCheckedNodeView *node)
 {
     const NLSemanticContext *c = frame->fragment->context;
+    if (copy_call_ending_type(c, node->type))
+        return plan->world_sealed && copy_call_ending_witness(frame, node);
     NLSemanticValueView joined;
     const bool reference = copy_grant_ref_domain(frame, node) ||
                            copy_call_domain_witness(frame, node) ||
@@ -4252,6 +4303,8 @@ static bool copy_grant_witness(const CopyCallFrame *frame,
                                                    node, &capability) &&
                                 !capability.reference.occurrence_dependency);
     }
+    if (exclusive && copy_call_ending_witness(frame, node))
+        return true;
     if (!node || node->kind != NL_CHECKED_IDENTIFIER)
         return false;
     for (const CopyCallLoan *scope = frame->loan; scope; scope = scope->outer)
@@ -4768,8 +4821,7 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (node->type == nl_semantic_unit_type(f->context))
         return fputs("0", stream) >= 0;
-    /* A checked Domain loan has no runtime representation. */
-    if (copy_call_domain_read_type(f->context, node->type))
+    if (copy_call_domain_token(f->context, node->type))
         return fputs("0", stream) >= 0;
     if (node->kind == NL_CHECKED_DOMAIN_CREATE)
         return fputs("0", stream) >= 0;
@@ -4898,7 +4950,7 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
     /* A pointer can outlive its referent, and a C pointer value cannot. */
     if (c->types[type - 1].view.kind == NL_TYPE_PTR)
         return fputs("uintptr_t", stream) >= 0;
-    if (copy_call_domain_read_type(c, type))
+    if (copy_call_domain_token(c, type))
         return fputs("uint8_t", stream) >= 0;
     NLSemanticTypeView pointer;
     if (copy_call_ref_type(c, type, &pointer))

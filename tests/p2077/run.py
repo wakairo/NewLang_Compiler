@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 
 tests = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(tests / "p2143"))
+sys.path.append(str(tests / "support"))
+from parts import turns  # noqa: E402
 from scalar_native import FUNCTION, FORMAL, LOCAL as LOCAL_BINDING, RETURN, positive, print_values
 
 support = runpy.run_path(str(tests / "p1984" / "run.py"))
@@ -660,7 +662,7 @@ def composed_scalar_branches(compiler, host, sanitizer, root, byte, quantity):
 
 def main(compiler, host, sanitizer):
     with TemporaryDirectory() as temp:
-        root = Path(temp)
+        root, mine = Path(temp), turns()
         for tag, op, truth in (
             ("eq", "==", (0, 1, 0)), ("ne", "!=", (1, 0, 1)),
             ("lt", "<", (1, 0, 0)), ("le", "<=", (1, 1, 0)),
@@ -670,6 +672,8 @@ def main(compiler, host, sanitizer):
                 "named-call", "direct-call")
             for form in forms:
                 for ((left, right), predicate) in zip(((12, 38), (38, 38), (38, 12)), truth):
+                    if not mine():
+                        continue
                     folder = root / f"{tag}-{form}-{left}-{right}"
                     folder.mkdir()
                     text = source(form, op, left, right)
@@ -687,6 +691,8 @@ def main(compiler, host, sanitizer):
             ("copy-if", ">", ((12, 38, 0), (38, 12, 1))),
         ):
             for left, right, predicate in rows:
+                if not mine():
+                    continue
                 folder = root / f"quantity-{form}-{left}-{right}"
                 folder.mkdir()
                 text = quantity_join(source(form, op, left, right))
@@ -698,11 +704,14 @@ def main(compiler, host, sanitizer):
 
         valid = source("named-call", ">=", 38, 38)
         quantity = quantity_join(valid)
-        composed_scalar_branches(compiler, host, sanitizer, root, valid, quantity)
+        if mine():
+            composed_scalar_branches(compiler, host, sanitizer, root, valid, quantity)
         for name, text in (
             ("runtime-extended", UNKNOWN),
             ("quantity-runtime-extended", quantity_join(UNKNOWN)),
         ):
+            if not mine():
+                continue
             folder = root / name
             folder.mkdir()
             native(folder, host, sanitizer, emit(compiler, folder, text, True), b"")
@@ -711,13 +720,16 @@ def main(compiler, host, sanitizer):
                                                    .replace("u8(173)", "u8( // first\n 173)")
                                                    .replace("    unit\n", "    delivered\n")),
         ):
+            if not mine():
+                continue
             folder = root / name
             folder.mkdir()
             emit(compiler, folder, text, False)
-        legacy = root / "runtime-less"
-        legacy.mkdir()
-        code = emit(compiler, legacy, UNKNOWN.replace("widened >=", "widened <"), True)
-        native(legacy, host, sanitizer, code, b"")
+        if mine():
+            legacy = root / "runtime-less"
+            legacy.mkdir()
+            code = emit(compiler, legacy, UNKNOWN.replace("widened >=", "widened <"), True)
+            native(legacy, host, sanitizer, code, b"")
         for name, text, diagnostic in (
             ("mixed-types", valid.replace("limit = usize(38)", "limit = u8(38)"),
              b"[USIZE-COMPARISON-TYPE]"),
@@ -748,12 +760,17 @@ def main(compiler, host, sanitizer):
                                                     "usize( // range\n 18446744073709551616\n )"),
              b"[USIZE-LITERAL-RANGE]"),
         ):
+            if not mine():
+                continue
             folder = root / name
             folder.mkdir()
             reject_check(compiler, folder, text, diagnostic)
-        check_residual_preflight(compiler, host, sanitizer, root / "residual")
-        check_two_quantity_calls(compiler, host, sanitizer, root / "two-quantity")
-        check_residual_predicate_if(compiler, host, sanitizer, root / "residual-predicate")
+        if mine():
+            check_residual_preflight(compiler, host, sanitizer, root / "residual")
+        if mine():
+            check_two_quantity_calls(compiler, host, sanitizer, root / "two-quantity")
+        if mine():
+            check_residual_predicate_if(compiler, host, sanitizer, root / "residual-predicate")
         print("P2077 six known comparisons, ordinary Bool calls, direct < and refusal boundaries PASS")
 
 

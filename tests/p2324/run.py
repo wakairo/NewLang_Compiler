@@ -177,7 +177,7 @@ def main(compiler, probe, host, sanitizer):
                      SOURCE / "invalid-entry.nl", SOURCE / "forward-layout.nl"):
             refuse(compiler, path, case(path.stem), "C17-ENTRY-SIGNATURE", 4, True)
         # A unit without an entry is checked, but it is no program.
-        refuse(compiler, FIRST / "entry-control.nl", case("entry-control"), "P3-UNKNOWN-CALLEE", 3, True)
+        refuse(compiler, FIRST / "entry-control.nl", case("entry-control"), "C17-ENTRY-SIGNATURE", 4, True)
         success(probe, "layout", SOURCE / "forward-layout.nl")
 
 

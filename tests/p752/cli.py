@@ -56,10 +56,11 @@ with tempfile.TemporaryDirectory(prefix='p752-cli-') as d:
         checked=run([compiler,'--check',source]); emitted=run([compiler,source])
         # A unit without main is a valid library for --check, as every other unit is.
         assert checked.returncode==(3 if negative and source.stem!='negative_no_main' else 0),(source,checked.stderr)
-        assert emitted.returncode==(3 if negative else 0),emitted.stderr.decode()
+        assert emitted.returncode==(4 if source.stem=='negative_no_main' else 3 if negative else 0),emitted.stderr.decode()
         assert not checked.stdout and bool(emitted.stdout)!=negative
         if negative:
-            code=expected[source.stem]
+            # Without a main there is no call to refuse since #2689.
+            code='C17-ENTRY-SIGNATURE' if source.stem=='negative_no_main' else expected[source.stem]
             assert ('['+code+']').encode() in emitted.stderr,(source,emitted.stderr)
         else:
             assert not checked.stderr and not emitted.stderr

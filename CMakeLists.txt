@@ -203,10 +203,35 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     endfunction()
     cmake_language(DEFER CALL newlang_limit_parts)
     # The OOM-only adapter shares the frozen harness's phase state.
+    # With PARTS, a copy of the harness tries the failure points of one part.
     function(newlang_add_registration_oom target harness hit_flag)
+        set(harness "../${harness}")
+        if("PARTS" IN_LIST ARGN)
+            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/${harness}" source)
+            foreach(change "f = f == SIZE_MAX ? 0 : f + 1)=f = nl_test_next_point(f))"
+                    "if (f != SIZE_MAX && f + 1 == reached)=if (f != SIZE_MAX && nl_test_next_point(f) >= reached)")
+                string(FIND "${change}" ")=" middle)
+                math(EXPR middle "${middle} + 1")
+                string(SUBSTRING "${change}" 0 ${middle} old)
+                math(EXPR middle "${middle} + 1")
+                string(SUBSTRING "${change}" ${middle} -1 new)
+                string(FIND "${source}" "${old}" first)
+                string(FIND "${source}" "${old}" last REVERSE)
+                if(first EQUAL last)
+                    message(FATAL_ERROR "${harness} has to have both loops over failure points")
+                endif()
+                string(REPLACE "${old}" "${new}" source "${source}")
+            endforeach()
+            # After main.c, which asks the system headers for more than C17.
+            set(parts "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/parts.h")
+            string(REPLACE "#include <dirent.h>\n"
+                "#include <dirent.h>\n#include \"${parts}\"\n" source "${source}")
+            set(harness "${CMAKE_CURRENT_BINARY_DIR}/${target}.h")
+            file(CONFIGURE OUTPUT "${harness}" CONTENT "${source}" @ONLY)
+        endif()
         add_executable(${target} tests/support/function_unit_oom_wrap.c)
         target_compile_definitions(${target} PRIVATE
-            NL_TEST_OOM_HARNESS="../${harness}"
+            NL_TEST_OOM_HARNESS="${harness}"
             NL_TEST_REGISTRATION_FAULT_REACHED=${hit_flag})
         target_link_options(${target} PRIVATE
             -Wl,--wrap=nl_semantic_register_function_unit
@@ -393,12 +418,12 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-distinct-types.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl")
-    add_test(NAME p2175_mixed_scalar_rollback.unit
+    newlang_add_parts(2 p2175_mixed_scalar_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-comparison.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-families.nl")
-    add_test(NAME p2175_all_return_scalar_rollback.unit
+    newlang_add_parts(2 p2175_all_return_scalar_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalar-comparison.nl"
@@ -1080,7 +1105,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2073/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2143_if_comparison.integration
+    newlang_add_parts(2 p2143_if_comparison.integration
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2077/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1144,7 +1169,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1957/direct_count.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1961_computed_byte_readonly.integration
+    newlang_add_parts(2 p1961_computed_byte_readonly.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1961/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1164,7 +1189,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2011/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2014_selected_readonly_consumer.integration
+    newlang_add_parts(2 p2014_selected_readonly_consumer.integration
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2014/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1468,7 +1493,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_BINARY_DIR}/p1117-c217-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}")
     add_executable(p1123_safety tests/p1123/safety.c)
-    newlang_add_registration_oom(p1123_oom p1123/safety.c hit)
+    newlang_add_registration_oom(p1123_oom p1123/safety.c hit PARTS)
     foreach(target p1123_safety p1123_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1487,7 +1512,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/sources/${profile}.nl")
     endforeach()
     foreach(profile 01-stutter-less 02-stutter-equality 11-prefix-current)
-        add_test(NAME p1123_${profile}_oom.unit COMMAND p1123_oom
+        newlang_add_parts(3 p1123_${profile}_oom.unit COMMAND p1123_oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/sources/${profile}.nl")
         set_tests_properties(p1123_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
@@ -1497,7 +1522,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_BINARY_DIR}/p1123-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p1133_safety tests/p1133/safety.c)
-    newlang_add_registration_oom(p1133_oom p1133/safety.c hit)
+    newlang_add_registration_oom(p1133_oom p1133/safety.c hit PARTS)
     foreach(target p1133_safety p1133_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1513,7 +1538,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(profile 01-add-three 02-sub-three)
         add_test(NAME p1133_${profile}_current.unit COMMAND p1133_safety
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/sources/${profile}.nl")
-        add_test(NAME p1133_${profile}_oom.unit COMMAND p1133_oom
+        newlang_add_parts(3 p1133_${profile}_oom.unit COMMAND p1133_oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/sources/${profile}.nl")
         set_tests_properties(p1133_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
@@ -1719,7 +1744,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
     endforeach()
     foreach(profile 01-field-before-after 02-field-deep-quantity)
-        add_test(NAME p1188_c254_${profile}_oom.unit COMMAND p1188_oom
+        newlang_add_parts(2 p1188_c254_${profile}_oom.unit COMMAND p1188_oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
         set_tests_properties(p1188_c254_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
@@ -2232,7 +2257,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2282_normal_facts_named_output.unit COMMAND p694_fault_test
         "${p2282_copy}" "${CMAKE_CURRENT_BINARY_DIR}/p2282-normal-facts-output.c")
     set(p2287_loop "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/loop-carry.pank")
-    add_test(NAME p2287_integer_iteration_and_conversion.integration
+    newlang_add_parts(2 p2287_integer_iteration_and_conversion.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p1217_observe>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2679,9 +2704,15 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2557_places.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/places.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2557_ending.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/ending.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2557_owner_continue.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/owner_continue.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2657_guards.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2657/guards.py"
+        "$<TARGET_FILE:newlangc>")
     foreach(p2688_part RANGE 1)
         add_test(NAME p2688_heap_loops_${p2688_part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2688/run.py"
@@ -2748,7 +2779,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     foreach(p2567_part levels pairs-1 pairs-2 notes)
         set(parts 1)
         if(p2567_part MATCHES "pairs")
-            set(parts 4)
+            set(parts 5)
         endif()
         newlang_add_parts(${parts} p2567_deep_${p2567_part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/deep.py"
@@ -2911,7 +2942,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2506/choices.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     foreach(part RANGE 2)
-        add_test(NAME p2525_relations_${part}.integration
+        newlang_add_parts(2 p2525_relations_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2525/relations.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
@@ -3008,13 +3039,13 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2475_selected_link_writes.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2475/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2475_path_limits.integration
+    newlang_add_parts(3 p2475_path_limits.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2475/limits.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2493_ended_choices.integration
+    newlang_add_parts(2 p2493_ended_choices.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2493/run.py" repeated
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2493_left_choices.integration
+    newlang_add_parts(2 p2493_left_choices.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2493/run.py" left
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2493_skipped_arms.integration
