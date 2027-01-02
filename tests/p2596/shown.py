@@ -220,6 +220,12 @@ for how, value in (("true", 2), ("false", 1)):
         f"let root = {under(f'initialize(place, Node {{ a: usize(3), next: {NONE} }}, s)', 'life')}; "
         f"let v = renew(Box {{ root: root, room: room }}, true, {how}, life); "
         f"assert(v == usize({value})); unit }}, }} }}\n")
+# A call that needs the body also walks the arm that no run enters. What that arm takes to be there ends with a return.
+ACCEPTED["a return in an arm that no run enters"] = program(
+    f"let o = {under(f'early(x, {NONE}, true, s)')};", functions=ALL + (
+        f"fn early(p: ptr<Node>, m: {LINK}, c: bool, {READ}) -> unit {{ let w = ref_from_ptr(write, p, d); "
+        f"store(w@next, {LINK}::Some(p)); match read(w@next) {{ None => {{ match m {{ None => {{ unit }}, "
+        "Some(z) => { if (c) { return unit; } else { unit }; unit }, }; unit }, Some(z) => { unit }, }; unit }\n"))
 # These premises are of a function that receives a pointer to follow, or a Domain. C has neither to hand on.
 BYTES = """export(c) fn count(nonnull s: span<read,byte>) -> usize { len(s) }
 export(c) fn write(nonnull s: ref<write,byte>) -> unit { store(s, byte(u8(1))) }
