@@ -175,7 +175,60 @@ OTHER = ("match open(u8(2)) { Vacant => { u8(0) }, Sealed(b) => { let j = match 
 EMPTIED = "{ let x = close(a); Cabinet::Vacant }"
 ROUND = ("let a = open(u8(2)); let k = loop (l = %s, i = u8(0)) { if (i >= u8(3)) { break l; } else { unit }; "
          "let n = %s; continue(n, i + u8(1)); }; close(k)")
+# Two tags that each carry an owner: the value holds one owner, and the tag says under which name.
+SIDES = (TWO + """sum Side { Left(Claim), Right(Claim), }
+sum Third { First(Claim), Second(Claim), Number(u8), }
+struct Other { seal: u8, root: ptr<Letter>, room: Allocation, rule: LifetimeDomain }
+sum Mixed { Mine(Claim), Theirs(Other), }
+fn end(s: Side) -> u8 { match s { Left(k) => { shut(k) }, Right(k) => { let n = shut(k); n }, } }
+""")
+SIDE = "if (p == u8(1)) { let x = shut(b); Side::Left(a) } else { let x = shut(a); Side::Right(b) }"
+SIDED = "match open(u8(2)) { Vacant => { u8(0) }, Sealed(a) => { let s = step(a, p); %s }, }"
+FLIP = "match l { Left(k) => { Side::Right(k) }, Right(k) => { Side::Left(k) }, }"
+TURNS = ("let h = loop (l = s, i = u8(0)) { if (i >= u8(3)) { break l; } else { unit }; let n = %s; "
+         "continue(n, i + u8(1)); }; %s")
+STEP = "fn step(a: Claim, p: u8) -> Side { if (p == u8(1)) { Side::Left(a) } else { Side::Right(a) } }"
 MORE = (
+    ("one owner under two tags", SIDES, STEP, SIDED % "end(s)", None),
+    ("two owners under two tags", SIDES, "", two(f"let s = {SIDE}; end(s)"), None),
+    ("two owners from a function", SIDES, "fn step(a: Claim, b: Claim, p: u8) -> Side { " + SIDE + " }",
+     two("end(step(a, b, p))"), None),
+    ("tags exchanged", SIDES, STEP,
+     SIDED % "let t = match s { Left(k) => { Side::Right(k) }, Right(k) => { Side::Left(k) }, }; end(t)", None),
+    ("two owning tags and a number", SIDES,
+     "fn step(a: Claim, p: u8) -> Third { if (p == u8(1)) { Third::First(a) } else { "
+     "if (p == u8(2)) { Third::Second(a) } else { Third::Number(shut(a)) } } }",
+     SIDED % "match s { First(k) => { shut(k) }, Second(k) => { shut(k) }, Number(n) => { n }, }", None),
+    ("kept under one of two tags", SIDES, STEP,
+     SIDED % "match s { Left(k) => { shut(k) }, Right(k) => { u8(1) }, }", "P5-SCOPE-OBLIGATION"),
+    ("ended twice under one of two tags", SIDES, STEP,
+     SIDED % "match s { Left(k) => { shut(k) }, Right(k) => { let n = shut(k); shut(k) }, }", "P3-USE-AFTER-CONSUME"),
+    ("the other owner under a tag", SIDES, "", two(
+        f"let s = {SIDE}; match s {{ Left(k) => {{ {OPEN}{read_old('br')}{SHUT} }}, Right(k) => {{ shut(k) }}, }}"),
+     "P3-STALE-POINTER"),
+    ("contents of either owner", SIDES, "", two(
+        f"let s = {SIDE}; match s {{ Left(k) => {{ shut(k) }}, Right(k) => {{ {OPEN}{read_old('kr')}"
+        "let t = Array<u8,4> { u8(1), u8(2), u8(3), u8(4) }; "
+        "let w = loan_read(t) { |u| read(element(array_span(u), usize(o))) }; " + SHUT + " }, }"),
+     "SPAN-ELEMENT-BOUNDS"),
+    ("tags exchanged around a loop", SIDES, STEP, SIDED % (TURNS % (FLIP, "end(h)")), None),
+    ("tags exchanged and one kept", SIDES, STEP, SIDED % (TURNS % (
+        FLIP, "match h { Left(k) => { shut(k) }, Right(k) => { u8(1) }, }")), "P5-SCOPE-OBLIGATION"),
+    ("ended around a loop", SIDES, "fn step(a: Claim, p: u8) -> Third { if (p == u8(1)) { Third::First(a) } else { "
+     "Third::Second(a) } }\nfn stop(s: Third) -> u8 { match s { First(k) => { shut(k) }, Second(k) => { shut(k) }, "
+     "Number(n) => { n }, } }", SIDED % (TURNS % ("Third::Number(stop(l))", "stop(h)")), None),
+    ("owners of two types around a loop", SIDES, "fn step(a: Claim, p: u8) -> Mixed { Mixed::Mine(a) }", SIDED % (TURNS % (
+        "match l { Mine(k) => { let Claim { root, room, rule, tag } = k; "
+        "Mixed::Theirs(Other { seal: tag, root: root, room: room, rule: rule }) }, Theirs(k) => { Mixed::Theirs(k) }, }",
+        "match h { Mine(k) => { shut(k) }, Theirs(k) => { let Other { seal, root, room, rule } = k; "
+        "shut(Claim { root: root, room: room, rule: rule, tag: seal }) }, }")),
+     "P14-LOOP-PRECISION"),
+    ("owners of two types", SIDES, "", two(
+        "let s = if (p == u8(1)) { let x = shut(b); Mixed::Mine(a) } else { let x = shut(a); "
+        "let Claim { root, room, rule, tag } = b; "
+        "Mixed::Theirs(Other { seal: tag, root: root, room: room, rule: rule }) }; "
+        "match s { Mine(k) => { shut(k) }, Theirs(k) => { let Other { seal, root, room, rule } = k; "
+        "shut(Claim { root: root, room: room, rule: rule, tag: seal }) }, }"), "P13-JOIN-PRECISION"),
     ("one other tag", THREE, MADE % ("let x = shut(z);", "Refused(u8(1))"), "close(step(p))", None),
     ("two other tags", THREE, MADE % ("let x = shut(z);", "Vacant"), "close(step(p))", None),
     ("not ended in the arm", THREE, MADE % ("", "Vacant"), "close(step(p))", "P6-AVAILABILITY-JOIN"),

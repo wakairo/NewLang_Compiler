@@ -1878,16 +1878,13 @@ static bool custody_terminal_actual(Check *check, NLTypeId type,
                                     NLSourceSpan span, CustodyExit *exit)
 {
     const NLSemanticContext *const c = check->context;
-    size_t owned = 0;
-    uint64_t empty = 0;
+    uint64_t owned = 0, empty = 0;
     const bool optional = nl_custody_sum_cases(c, value, &owned, &empty);
-    if (owned)
-        empty |= nl_sem_variant_bit(owned);
     const bool known =
         nl_ordinary_sum_package(c, type, value) && c->values[value - 1].variant;
     if ((!known && !optional) || c->values[value - 1].type != type ||
         (optional
-             ? (empty & ~cases) != 0
+             ? ((owned | empty) & ~cases) != 0
              : !(cases & nl_sem_variant_bit(c->values[value - 1].variant))) ||
         c->values[value - 1].carrier != NL_CARRIER_LOOSE) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
@@ -1899,8 +1896,9 @@ static bool custody_terminal_actual(Check *check, NLTypeId type,
     if (optional && !owned)
         return true;
     const NLSemanticValueView sum = c->values[value - 1];
-    const size_t variant = optional ? owned : sum.variant;
-    const NLTypeId payload = c->types[type - 1].variant_types[variant - 1];
+    const NLTypeId payload =
+        optional ? c->values[sum.sum_payload - 1].type
+                 : c->types[type - 1].variant_types[sum.variant - 1];
     if (!payload || c->types[payload - 1].view.is_copy)
         return true;
     /* The members of any other owner have no relation to keep here. */
@@ -2117,8 +2115,8 @@ static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
                                   size_t count, const NLControlState *exit,
                                   const Check *function)
 {
-    size_t variant = 0;
-    const bool conditional = nl_custody_sum_cases(c, id, &variant, NULL);
+    uint64_t owned = 0;
+    const bool conditional = nl_custody_sum_cases(c, id, &owned, NULL);
     if (!conditional && !nl_ordinary_sum_package(c, type, id))
         return false;
     const NLSemanticValueView value = c->values[id - 1];
@@ -2127,7 +2125,7 @@ static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
         return false;
     const bool empty =
         conditional
-            ? !variant
+            ? !owned
             : nl_custody_copy_payload(
                   c, c->types[type - 1].variant_types[value.variant - 1],
                   value.sum_payload);
@@ -3678,10 +3676,9 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  !c->values[first - 1].reference.scope ||
                  c->values[first - 1].reference.occurrence_dependency ||
                  !(nl_ordinary_sum_package(c, old.type, old.current_value) ||
-                   nl_custody_conditional_sum(c, old.current_value, NULL,
-                                              NULL)) ||
+                   nl_custody_conditional_sum(c, old.current_value)) ||
                  !(nl_ordinary_sum_package(c, old.type, second) ||
-                   nl_custody_conditional_sum(c, second, NULL, NULL)))) {
+                   nl_custody_conditional_sum(c, second)))) {
                 fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
                      "CUSTODY-REPLACE-ACTUAL",
                      "custody replace needs a current whole lexical loan "
@@ -13730,7 +13727,7 @@ static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
     return nl_h_custody_merge_arm_exits(owner, choice, arm);
 }
 
-static bool enter_optional_custody(Check *, NLValueId, size_t, size_t,
+static bool enter_optional_custody(Check *, NLValueId, size_t, bool,
                                    CustodyExit, NLSourceSpan);
 
 /* One normal edge of a join. `checked` is the world of the edge, and `rest`
@@ -13874,22 +13871,20 @@ static bool selected_owner(Check *edge_check, NLTypeId type, NLValueId id,
             .backing = c->values[members[1] - 1].allocation_region};
         return true;
     }
-    size_t variant = 0;
-    if (!nl_custody_sum_cases(c, id, &variant, &edge->tags)) {
-        if (!nl_ordinary_sum_package(c, type, id))
+    uint64_t owned = 0;
+    if (!nl_custody_sum_cases(c, id, &owned, &edge->tags)) {
+        const size_t variant = c->values[id - 1].variant;
+        if (!variant || !nl_ordinary_sum_package(c, type, id))
             return false;
-        variant = c->values[id - 1].variant;
-        if (!variant)
-            return false;
+        owned = nl_sem_variant_bit(variant);
     }
-    if (!variant)
+    if (!owned)
         return true;
-    edge->tags |= nl_sem_variant_bit(variant);
+    edge->tags |= owned;
     if (custody_copy_outcome(c, type, id))
         return true;
     edge->payload = c->values[id - 1].sum_payload;
-    return nl_custody_owner_type(
-               c, c->types[type - 1].variant_types[variant - 1]) &&
+    return nl_custody_owner_type(c, c->values[edge->payload - 1].type) &&
            custody_terminal_actual(edge_check, type, id, edge->tags, span,
                                    &edge->owner);
 }
@@ -14016,6 +14011,10 @@ static bool take_selected_owners(Check *check, NLTypeId type,
             goto none;
         if (edge->payload) {
             first = first ? first : edge;
+            /* One value has one type, so it cannot stand for either owner. */
+            if (edge->checked->values[edge->payload - 1].type !=
+                first->checked->values[first->payload - 1].type)
+                goto none;
             one &= first->owner.allocation == edge->owner.allocation;
             kept &= kept_owner(entry, edge);
             rooted &= same_owner_root(entry, edge);
@@ -15108,8 +15107,7 @@ static bool branch_exit_evidence(Check *check,
         const bool custody =
             input && !parent->borrowed_match && parent->normal_arms == 1 &&
             input->result_count == 1 &&
-            nl_custody_conditional_sum(world, input->results[0].value, NULL,
-                                       NULL);
+            nl_custody_conditional_sum(world, input->results[0].value);
         NLTypeId matched = input ? input->type : 0;
         NLSemanticTypeView ref;
         if (matched && parent->borrowed_match)
@@ -17923,16 +17921,20 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
         goto done;
     }
     const uint64_t tags = loop->replaced_tags[slot] |= edge.tags;
-    size_t owned = 0;
+    NLTypeId carried = product ? type : 0;
     for (size_t v = 1; !product && v <= c->types[type - 1].view.variant_count;
-         ++v)
-        if ((tags & nl_sem_variant_bit(v)) &&
-            nl_custody_owner_type(c, c->types[type - 1].variant_types[v - 1]))
-            owned = v;
-    const NLTypeId carried = product ? type
-                             : owned
-                                 ? c->types[type - 1].variant_types[owned - 1]
-                                 : 0;
+         ++v) {
+        const NLTypeId member = c->types[type - 1].variant_types[v - 1];
+        if (!(tags & nl_sem_variant_bit(v)) ||
+            !nl_custody_owner_type(c, member))
+            continue;
+        /* One value has one type, so it cannot stand for either owner. */
+        if (carried && carried != member) {
+            loop_precision(check, span);
+            goto done;
+        }
+        carried = member;
+    }
     if (edge.payload) {
         nl_raw_forget_root(c, edge.owner.root);
         if (edge.owner.authority)
@@ -17965,7 +17967,7 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
             const NLTypeId member = c->types[type - 1].variant_types[v - 1];
             if (tags == nl_sem_variant_bit(v))
                 sum.variant = v;
-            if (!(tags & nl_sem_variant_bit(v)) || v == owned || !member)
+            if (!(tags & nl_sem_variant_bit(v)) || !member || member == carried)
                 continue;
             proofs[v - 1] = unknown_product_member(check, member, span, 0);
             if (!proofs[v - 1])
@@ -21093,11 +21095,11 @@ static bool custody_formal_match(const Check *check, NLCheckedNodeId input,
 }
 
 static bool enter_optional_custody(Check *check, NLValueId input,
-                                   size_t variant, size_t other,
+                                   size_t variant, bool empty,
                                    CustodyExit obligation, NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
-    if (variant == other) {
+    if (empty) {
         const NLSemanticValueView sum = c->values[input - 1];
         const NLValueId proof = nl_sem_payload_bounds(&sum, variant);
         NLValueId member = 0;
@@ -21172,11 +21174,11 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         nl_ordinary_copy_sum_type(c, type) || borrowed_affine;
     const bool owned_match = !borrowed && nl_ordinary_sum_type(c, type) &&
                              !c->types[type - 1].view.is_copy;
-    size_t owned = 0, alternatives = 0;
-    uint64_t empty = 0;
+    size_t alternatives = 0;
+    uint64_t owned = 0, empty = 0;
     const bool optional =
         owned_match && nl_custody_sum_cases(c, input, &owned, &empty);
-    const uint64_t possible = owned ? empty | nl_sem_variant_bit(owned) : empty;
+    const uint64_t possible = owned | empty;
     bool optional_custody = optional;
     if (optional) {
         const size_t variants = c->types[type - 1].view.variant_count;
@@ -21373,7 +21375,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         NLReferenceFacts child = {0};
         if (optional_custody &&
             !enter_optional_custody(&branch, input, variants[i],
-                                    variants[i] == owned ? 0 : variants[i],
+                                    !(owned & nl_sem_variant_bit(variants[i])),
                                     obligation, a->span))
             goto failure;
         if (!(borrowed ? borrowed_function_arm(&branch, a, input, variants[i],
