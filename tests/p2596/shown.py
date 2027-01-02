@@ -137,6 +137,33 @@ ACCEPTED["a pointer is stored, and followed by the same function"] = program(
     asks("g(y, y, s)", 3), functions=ALL + CHANGED)
 REFUSED["a pointer that has ended is stored, and followed by the same function"] = (
     program(release("x") + f"let v = {under('g(y, x, s)')};", release("y"), ALL + CHANGED), "P3-STALE-POINTER")
+# The same where only an arm, a round of a loop or a call knew the place that it changed, and q is followed again.
+TO = "let w = ref_from_ptr(write, q, d); store(w@next, LINK::Some(p));".replace("LINK", LINK)
+WITHIN = {
+    "an arm": f"if (c) {{ {TO} unit }} else {{ unit }};",
+    "the other arm": f"if (n < usize(1)) {{ unit }} else {{ {TO} unit }};",
+    "an arm of an arm": f"if (c) {{ if (c) {{ {TO} unit }} else {{ unit }}; unit }} else {{ unit }};",
+    "an arm of a match": f"match m {{ None => {{ {TO} unit }}, Some(z) => {{ unit }}, }};",
+    "an arm beside a return": f"if (c) {{ {TO} unit }} else {{ return unit; }};",
+    "a call": "join(q, p, d);",
+    "a call in an arm": "if (c) { join(q, p, d); unit } else { unit };",
+}
+for where, change in WITHIN.items():
+    functions = ALL + (f"fn f(p: ptr<Node>, q: ptr<Node>, m: {LINK}, n: usize, c: bool, {READ}) -> unit "
+                       f"{{ {change} set_far(q, n, d) }}\n")
+    after = f"let o = {under(f'f(y, x, {NONE}, usize(9), true, s)')}; " + under(
+        "let r = ref_from_ptr(read, y, s); let e = read(r@a); %s") + ";"
+    ACCEPTED[f"a pointer is stored in {where}, and followed after it"] = program(
+        after % "assert(e == usize(9))", functions=functions)
+    REFUSED[f"a pointer is stored in {where}, and the root that it leads to is taken to be as before"] = (
+        program(after % "let m = usize(3) - e; unit", functions=functions), "USIZE-SUBTRACTION-UNDERFLOW")
+# The body is opened for a loop as well, and its check does not follow such a link.
+ROUND = ALL + (f"fn f(p: ptr<Node>, q: ptr<Node>, n: usize, {READ}) -> unit {{ loop (i = u8(0)) {{ if (i < u8(1)) "
+               f"{{ {TO} continue(i + u8(1)); }} else {{ break unit; }} }}; set_far(q, n, d) }}\n")
+REFUSED["a pointer is stored in a loop, and followed after it"] = (program(
+    f"let o = {under('f(y, x, usize(9), s)')}; " + under(
+        "let r = ref_from_ptr(read, y, s); let m = usize(3) - read(r@a); unit") + ";", functions=ROUND),
+    "P3-UNKNOWN-PROVENANCE")
 # The callee follows p. So the caller knows from then on that p is under d, as it would after a walk of the body.
 for call in ("at(p, s)", f"maybe({LINK}::Some(p), s)", "set(p, usize(1), s)"):
     REFUSED[f"{call}, and then its Domain ends"] = (program("", functions=ALL + (
