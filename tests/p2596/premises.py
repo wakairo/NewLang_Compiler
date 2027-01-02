@@ -4,7 +4,8 @@ usage: premises.py NEWLANGC
 
 premise-cases.json has programs in which a caller keeps or breaks one fact that the definition takes for granted. Where
 the check of the body refuses a call, a premise that does not hold has to open the body first. Each definition also
-passes in the world that has no more than its premises tell."""
+passes in the world that has no more than its premises tell. A function that only hands a call on takes the same for
+granted, and is opened for the same reason."""
 import json
 import re
 import subprocess
@@ -26,6 +27,34 @@ def audit(text):
     return run.returncode == 0, [json.loads(line) for line in run.stdout.splitlines()]
 
 
+def carried(name, lines):
+    """What a definition takes for granted for its callees is all that the walk of their bodies does."""
+    for x in lines:
+        if "inside" in x:
+            assert not {"carried_lacks", "carried_changed"} & x.keys(), (name, x)
+            assert x["passed"] or x["not_carried"] or x["category"] == "precision", (name, x)
+
+
+def between(text, function):
+    """The same program, where another function hands the call on."""
+    head = re.search(rf"\bfn {function}\s*\(([^{{]*?)\)\s*->\s*([^{{]+?)\s*{{", text)
+    names, depth = [""], 0
+    for letter in head[1]:
+        depth += (letter in "<([{") - (letter in ">)]}")
+        if letter == "," and not depth:
+            names.append("")
+        else:
+            names[-1] += letter
+    given = ", ".join(n.split(":")[0].strip() for n in names if n.strip())
+    return (text[:head.start()] + f"fn {function}({head[1]}) -> {head[2]} {{ {function}_inner({given}) }}\n"
+            + head[0].replace("fn " + function, f"fn {function}_inner", 1) + text[head.end():])
+
+
+def told_of(function, lines):
+    return ([sorted(x["assumed"]) for x in lines if x.get("function") == function],
+            {x["by_premises"] for x in lines if "by_premises" in x and x["call"] == function})
+
+
 # A call that no premise opens is one that the body does not refuse.
 for case in json.loads((HERE / "premise-cases.json").read_text(encoding="utf-8")):
     accepted, lines = audit(case["text"])
@@ -42,6 +71,11 @@ for case in json.loads((HERE / "premise-cases.json").read_text(encoding="utf-8")
             if why:
                 opened.add((x["call"], why))
     assert opened == {tuple(w) for w in case["opened"]}, (case["name"], opened)
+    carried(case["name"], lines)
+    for function in sorted(roots - {"main", "go"}):
+        handed, more = audit(between(case["text"], function))
+        carried(case["name"], more)
+        assert handed == accepted and told_of(function, more) == told_of(function, lines), (case["name"], function)
 
 # What only an author vouches for, and what has no name, is told as such.
 NODE = "struct N { v: u8, k: u8 }\n"
@@ -67,6 +101,74 @@ for text, function, what in TOLD:
     told = [a for x in lines if x.get("function") == function for a in x.get("assumed", [])]
     assert any(what in a for a in told), (text, told)
 
+# What no name tells is told at a call as well if it is far below.
+BELOW = [
+    ("unchecked extern(c) fn c0(v: u8) -> u8;\nfn m(v: u8) -> u8 { c0(v) }", ["m", "promised: what a function of C does"]),
+    ("fn m(v: u8) -> u8 { assert(v < u8(9)); v }", ["m", "asserted: an assert"]),
+    ("fn m(v: u8) -> u8 { if (v == u8(0)) { v } else { m(v - u8(1)) } }", ["m", "no name: a cycle of calls"]),
+]
+for text, rests in BELOW:
+    _, lines = audit(text + "\nfn g0(v: u8) -> u8 { m(v) }\nfn g1(v: u8) -> u8 { g0(v) }\n"
+                     "fn main() -> unit { let v = g1(u8(1)); unit }\n")
+    told = [x["rests_on"] for x in lines if x.get("call") == "g1"]
+    assert told and all(rests in t for t in told), (text, told)
+
+# The check of a body stops the audit at a call that its summary decides. The
+# calls after it are asked where the definition is checked by the summaries.
+_, lines = audit("""fn f(x: usize, k: bool) -> u8 {
+    if (x < usize(8)) { if (k) {
+        let v1 = loop (i = usize(0)) {
+            if (i < x) { continue(i + usize(1)); } else { break i; }
+        };
+        let v2 = v1 / usize(2);
+        u8(usize(3) - v2)
+    } else { u8(0) } } else { u8(4) }
+}
+fn main() -> unit {
+    let a = f(usize(0), true); let b = f(usize(7), true); let c = f(usize(6), true); unit
+}
+""")
+assert len({x["at"] for x in lines if x.get("from") == "main"}) == 2
+assert len({x["at"] for x in lines if x.get("inside") == "main" and not x["not_carried"]}) == 3
+assert {x["place"] for x in lines if x.get("inside") == "main"} == {"11:13", "11:40", "11:67"}
+
+LINKS = "struct N { v: u8, next: Option<ptr<N>>, last: Option<ptr<N>> }\n"
+READS = "{ let r = ref_from_ptr(read, q, d); match read(r@next) { None => { u8(1) }, Some(z) => { let s = ref_from_ptr(read, z, d); read(s@v) }, } }\n"
+# The arm of the other variant is checked as well, and only it reads what nobody knows. That is told apart.
+_, lines = audit(LINKS + "fn g(q: ptr<N>, d: ref<read,LifetimeDomain>) -> u8 " + READS +
+                 """fn f(m: Option<ptr<N>>, d: ref<read,LifetimeDomain>) -> u8 { match m { None => { u8(1) }, Some(z) => { g(z, d) }, } }
+fn e(d: ref<read,LifetimeDomain>) -> u8 { f(Option<ptr<N>>::None, d) }
+fn main() -> unit { unit }
+""")
+carried("unreached", lines)
+assert [x["carried_unreached"] for x in lines if x.get("inside") == "e" and x["callee"] == "f"] == 2 * [
+    ["(no name) is live to read under (*d)"]], lines
+# Each arm numbers its values from the same one. A name does not pass to what has the number in another arm.
+_, lines = audit(LINKS + "fn g(p: ptr<N>, q: ptr<N>, m: Option<ptr<N>>, c: bool, d: ref<read,LifetimeDomain>) -> u8 " + READS +
+                 """fn f(p: ptr<N>, q: ptr<N>, m: Option<ptr<N>>, c: bool, d: ref<read,LifetimeDomain>) -> u8 {
+  let r = ref_from_ptr(read, q, d); let o = read(r@v);
+  match m { None => { o }, Some(z) => { let a = g(p, z, Option<ptr<N>>::None, c, d); a }, } }
+fn e(p: ptr<N>, q: ptr<N>, m: Option<ptr<N>>, c: bool, d: ref<read,LifetimeDomain>) -> u8 {
+  let a = f(q, p, m, c, d); let b = f(p, q, Option<ptr<N>>::None, c, d); u8(1) }
+fn main() -> unit { unit }
+""")
+carried("numbers", lines)
+assert {x["not_carried"] for x in lines if x.get("inside") == "e" and x["callee"] == "g"} == {
+    None, "the caller does not know it"}, lines
+# What a recursive function takes for granted of its own parameters is not asked of what it calls.
+_, lines = audit("""struct Node { kind: u8, left: usize }
+struct Instr { op: u8, slot: usize }
+fn emit(code: span<write,Instr>, count: ref<write,usize>, instr: Instr) -> bool { false }
+fn compile(nodes: span<read,Node>, at: usize, code: span<write,Instr>, count: ref<write,usize>, depth: u32) -> bool {
+    if (at >= len(nodes) || depth == u32(0)) { return false; } else { };
+    let node = read(element(nodes, at));
+    let left = compile(nodes, node@left, code, count, depth - u32(1));
+    left && emit(code, count, Instr { op: node@kind, slot: usize(0) })
+}
+fn main() -> unit { unit }
+""")
+carried("own", lines)
+assert any("no name: an index that a parameter gives" in x["assumed"] for x in lines if x.get("function") == "compile")
 # A loop that replaces an owner is checked again with a new one, and a premise of the pass that is thrown away is kept.
 # What that pass or another arm knows of a value is no proof: nothing below may be read with it.
 OWNER = """struct N { v: u8, k: u8 }

@@ -104,11 +104,11 @@ static bool place_used(const NLSemanticContext *c, NLPlaceId place,
 }
 
 /* NULL: it holds. Else why it does not, and `*open` where nothing is known to
- * deny it. */
+ * deny it. What the caller is `given` itself, it cannot know more of. */
 static const char *premise_root_broken(const NLSemanticContext *c,
                                        const FunctionSummary *s,
                                        const Premise *p, NLValueId pointer,
-                                       NLValueId domain, bool *open)
+                                       NLValueId domain, bool given, bool *open)
 {
     const NLReferenceFacts ref = c->values[pointer - 1].reference;
     (void)s;
@@ -119,11 +119,11 @@ static const char *premise_root_broken(const NLSemanticContext *c,
     const NLSemanticPlaceView at = c->places[ref.place - 1];
     if (!at.live || at.incarnation != ref.incarnation)
         return "the target is not live";
-    if (!at.governing_domain) {
+    if (!at.governing_domain && !given) {
         *open = true; /* also a formal that nobody used yet */
         return "no Domain is known to govern the target";
     }
-    if (at.governing_domain != domain_in(c, domain))
+    if (at.governing_domain && at.governing_domain != domain_in(c, domain))
         return "another Domain governs the target";
     if (door(DOOR_RIGHT) && (!ref.readable || (p->write && !ref.writable)))
         return "the pointer gives no right to do that";
@@ -135,7 +135,7 @@ static const char *premise_root_broken(const NLSemanticContext *c,
            (p->ends &&
             range.length != c->regions[range.region - 1].view.size)))))
         return "the target is only a part";
-    if (door(DOOR_WHOLE) && !range.region && (p->write || p->ends)) {
+    if (door(DOOR_WHOLE) && !given && !range.region && (p->write || p->ends)) {
         *open = true;
         return "no backing of the target is known";
     }
@@ -199,7 +199,7 @@ static const char *premise_broken(const NLSemanticContext *c,
         return "the caller does not know it";
     }
     if (p->kind == PREMISE_LIVE)
-        return premise_root_broken(c, s, p, a, b, open);
+        return premise_root_broken(c, s, p, a, b, false, open);
     if (p->kind == PREMISE_ALONE || p->kind == PREMISE_QUIET) {
         const NLDomainId domain = domain_in(c, a);
         if (!domain) {
@@ -331,6 +331,43 @@ static const char *lent_broken(Check *probe, const NLFunctionEntry *f,
     return NULL;
 }
 
+/* What no name tells, in the callee and in all that its check relies on. The
+ * premises of a definition do not repeat those of a callee whose summary was
+ * enough. */
+static void rests_on_write(FILE *out, const NLSemanticContext *c,
+                           size_t function)
+{
+    const NLSummaries *const all = c->summaries;
+    bool *const seen = calloc(c->function_count + 1, sizeof(*seen));
+    size_t *const todo = calloc(c->function_count + 1, sizeof(*todo));
+    size_t count = 0;
+    if (!seen || !todo)
+        c->summaries->failed = true;
+    else
+        seen[todo[count++] = function] = true;
+    fputs(",\"rests_on\":[", out);
+    const char *next = "";
+    for (size_t at = 0; at < count; ++at) {
+        if (todo[at] > all->function_count)
+            continue;
+        const FunctionSummary *const s = &all->functions[todo[at] - 1];
+        const NLFunctionEntry *const f = &c->functions[todo[at] - 1];
+        for (size_t i = 0; i < s->premise_count; ++i)
+            if (s->premises[i].what && door(DOOR_BELOW)) {
+                fprintf(out, "%s[\"%s\",", next, f->name);
+                premise_write(out, c, f, s, &s->premises[i]);
+                fputc(']', out);
+                next = ",";
+            }
+        for (size_t i = 1; s->relies_on && i <= c->function_count; ++i)
+            if (s->relies_on[i - 1] && !seen[i])
+                seen[todo[count++] = i] = true;
+    }
+    fputc(']', out);
+    free(seen);
+    free(todo);
+}
+
 /* Says of every premise whether the caller shows it. `by_premises` is null if
  * it shows all of them. Else the body has to be opened, for that reason. */
 static void call_premises(const Check *check, const NLFunctionEntry *f,
@@ -389,6 +426,7 @@ static void call_premises(const Check *check, const NLFunctionEntry *f,
     c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
     fprintf(out, "%s,\"premises_held\":%zu,\"premises_open\":%zu",
             next[1] ? "" : "]", held, opens);
+    rests_on_write(out, c, (size_t)(s - c->summaries->functions) + 1);
     call->opens = first != NULL;
     reason_write(out, "by_premises", first);
 }

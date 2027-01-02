@@ -53,7 +53,6 @@ typedef struct {
     size_t parent, step;
     NLTypeId type;
     NLValueId value;
-    NLDomainId domain;
 } Named;
 /* What the check of a definition took for granted
  * (entry_premise_internal.h). */
@@ -72,6 +71,9 @@ typedef struct {
     size_t a, b; /* names; zero where the entry has no name for it */
     bool write, ends;
     size_t size, alignment;
+    bool unreached; /* only an arm that no execution enters asks for it */
+    /* Of the caller itself, asked while a body is walked. */
+    bool own;
     uint64_t ended;   /* of ALONE: one bit for the name of each ended root */
     const char *what; /* of the last three kinds */
 } Premise;
@@ -153,6 +155,7 @@ struct NLSummaries {
     const FunctionSummary *weakened;
     EffectLog log;
     bool collecting;     /* no call is compared yet */
+    bool unreached;      /* in an arm that no execution enters */
     bool specialized;    /* a loop took its own route */
     bool telling;        /* a call goes by the summary, if there is one */
     SummaryDraft *draft; /* of the definition that is checked, or NULL */
@@ -1313,7 +1316,13 @@ typedef struct {
     NLValueId values[NL_SEMANTIC_MAX_PARAMETERS];
     NLValueId *before; /* what each place held */
     FILE *premises;    /* written before the call */
-    bool opens;        /* they do not all hold */
+    /* Of a call inside of a definition (carried_premise_internal.h). */
+    bool inside, unreached;
+    Premise *carried, *earlier;
+    size_t carried_count, earlier_count;
+    const char *carries; /* why not, or NULL */
+    bool *touched, *lived;
+    bool opens; /* they do not all hold */
     size_t places, since;
     size_t confirmed;
     SummaryReasons wrong; /* the check of the body says something else */
@@ -1444,7 +1453,16 @@ static const char *summary_refuses(const Check *check, const NLFunctionEntry *f,
     return refused;
 }
 
-#include "call_premise_internal.h"
+/* The line and the column in the input of a byte of a body. */
+static void position_write(const NLSummaries *all, const char *name,
+                           const NLFunctionBody *body, size_t byte)
+{
+    size_t line, column;
+    if (nl_source_position(all->source, body->start + byte, &line, &column))
+        fprintf(all->lines, ",\"%s\":\"%zu:%zu\"", name, line, column);
+}
+
+#include "carried_premise_internal.h"
 
 static void summary_call_begin(Check *check, NLCheckedNodeId id,
                                const NLFunctionEntry *f,
@@ -1906,15 +1924,6 @@ static const char *call_opened(const NLSummaries *all, size_t function,
            : !caller                     ? "an entry, and C comes from its body"
            : all->asked[caller - 1].what ? all->asked[caller - 1].what
                                          : all->opened_all;
-}
-
-/* The line and the column in the input of a byte of a body. */
-static void position_write(const NLSummaries *all, const char *name,
-                           const NLFunctionBody *body, size_t byte)
-{
-    size_t line, column;
-    if (nl_source_position(all->source, body->start + byte, &line, &column))
-        fprintf(all->lines, ",\"%s\":\"%zu:%zu\"", name, line, column);
 }
 
 /* What decides a definition, and why it is not the summaries alone. The

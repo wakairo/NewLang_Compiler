@@ -31,6 +31,12 @@ typedef enum {
     DOOR_DEPENDENCY, /* an argument depends on nothing */
     DOOR_ENDED,      /* which roots are ended when a Domain is */
     DOOR_LOOSE,      /* a rule that is weaker for a definition */
+    DOOR_CARRY,      /* a premise of the callee, by its kind */
+    DOOR_CARRY_MEET = DOOR_CARRY + 5, /* two names of the callee are one */
+    DOOR_CARRY_TWICE, /* a pointer that the caller has followed as well */
+    DOOR_CARRY_ENDED, /* which roots of the caller are ended */
+    DOOR_CARRY_LEFT,  /* what the callee does not change stays */
+    DOOR_BELOW,       /* what a callee of the callee rests on */
     DOOR_COUNT
 } Door;
 #ifdef NL_PREMISE_BREAKABLE

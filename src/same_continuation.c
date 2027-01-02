@@ -131,7 +131,8 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
                  b->allocation_region) ||
         !same_range(p, a->occupancy, b->occupancy) ||
         a->field_count != b->field_count || a->variant != b->variant ||
-        !same_scalar(a, b) || a->absent_variants != b->absent_variants)
+        !same_scalar(a, b) || a->absent_variants != b->absent_variants ||
+        a->entry_name != b->entry_name)
         return false;
     for (size_t i = 0; i < a->value_dependency_count; ++i)
         if (!same_id(p->entry->place_count, a->value_dependencies[i].place,
@@ -423,6 +424,7 @@ static bool same_world(Pairing *p, NLValueId left, NLValueId right)
             return false;
     for (size_t i = 0; i < entry->domain_count; ++i)
         if (a->domains[i].live != b->domains[i].live ||
+            a->domains[i].entry_name != b->domains[i].entry_name ||
             !same_value(p, a->domains[i].value, b->domains[i].value))
             return false;
     for (size_t i = 0; i < entry->scope_count; ++i)

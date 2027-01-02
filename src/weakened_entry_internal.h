@@ -74,9 +74,10 @@ static bool entry_weakened(Check *definition, NLValueId *refs, size_t room,
     const size_t names = told ? s->name_count : 0;
     for (size_t i = 0; i < names; ++i) {
         const Named n = s->names[i];
-        if (!n.value)
-            continue;
+        /* Or the name is of another world. */
         const NLValueId id = n.value;
+        if (!id || id > c->value_count || c->values[id - 1].entry_name != i + 1)
+            continue;
         const NLSemanticValueView v = c->values[id - 1];
         const size_t name = name_in(told, s, i + 1);
         if (v.type == nl_semantic_domain_type(c)) {

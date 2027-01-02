@@ -28,17 +28,30 @@ static FunctionSummary *premises_of(const NLSemanticContext *c)
                : NULL;
 }
 
+/* The arms of a match on a known variant are all checked. What only another arm
+ * than the one that runs asks for is kept, and told apart. Returns what was. */
+static bool premises_unreached(const NLSemanticContext *c, bool unreached)
+{
+    const bool before = c->summaries && c->summaries->unreached;
+    if (c->summaries)
+        c->summaries->unreached = unreached;
+    return before;
+}
+
 static void premise_add(const NLSemanticContext *c, Premise p)
 {
     FunctionSummary *const s = premises_of(c);
     if (!s)
         return;
+    p.unreached |= c->summaries->unreached;
     for (size_t i = 0; i < s->premise_count; ++i) {
         Premise *const o = &s->premises[i];
         if (o->kind == p.kind && o->a == p.a && o->b == p.b &&
             o->size == p.size && o->what == p.what) {
             o->write |= p.write;
             o->ends |= p.ends;
+            o->unreached &= p.unreached;
+            o->own &= p.own;
             o->ended &= p.ended;
             if (o->alignment < p.alignment)
                 o->alignment = p.alignment;
@@ -63,6 +76,16 @@ static bool premise_loose(const NLSemanticContext *c, const char *what)
     return true;
 }
 
+/* What a parameter of the definition gives to a call inside of it. The callee
+ * does not rest on it. */
+static bool premise_own(const NLSemanticContext *c, const char *what)
+{
+    if (door(DOOR_LOOSE))
+        premise_add(
+            c, (Premise){.kind = PREMISE_UNNAMED, .what = what, .own = true});
+    return true;
+}
+
 static void premise_promise(const NLSemanticContext *c, size_t d,
                             const char *what)
 {
@@ -79,26 +102,25 @@ static size_t name_add(NLSemanticContext *c, FunctionSummary *s, Named n)
     if (n.value) {
         const NLSemanticValueView v = c->values[n.value - 1];
         n.type = v.type;
-        if (v.type == nl_semantic_domain_type(c))
-            n.domain = v.domain;
     }
-    /* A trial that was not kept can have given the same number before. */
-    for (size_t i = 0; i < s->name_count; ++i) {
-        if (n.value && s->names[i].value == n.value)
-            s->names[i].value = 0;
-        if (n.domain && s->names[i].domain == n.domain)
-            s->names[i].domain = 0;
-    }
-    for (size_t i = 0; i < s->name_count; ++i)
-        if (s->names[i].how == n.how && s->names[i].parent == n.parent &&
-            s->names[i].step == n.step) {
-            s->names[i] = n;
-            return i + 1;
-        }
-    if (!grow(&s->names, &s->name_count, sizeof(n), &c->summaries->failed))
+    size_t name = 1;
+    while (name <= s->name_count && (s->names[name - 1].how != n.how ||
+                                     s->names[name - 1].parent != n.parent ||
+                                     s->names[name - 1].step != n.step))
+        ++name;
+    if (name > s->name_count &&
+        !grow(&s->names, &s->name_count, sizeof(n), &c->summaries->failed))
         return 0;
-    s->names[s->name_count - 1] = n;
-    return s->name_count;
+    s->names[name - 1] = n;
+    /* The value says its name. Another arm gives the same number to another
+     * value, so the name does not say the number. */
+    if (n.value) {
+        NLSemanticValueView *const v = &c->values[n.value - 1];
+        v->entry_name = (uint32_t)name;
+        if (v->type == nl_semantic_domain_type(c) && v->domain)
+            c->domains[v->domain - 1].entry_name = (uint32_t)name;
+    }
+    return name;
 }
 
 enum {
@@ -156,20 +178,14 @@ static size_t premise_variant(NLSemanticContext *c, size_t sum, size_t variant,
                             .type = type});
 }
 
-static size_t name_of_domain(const FunctionSummary *s, NLDomainId domain)
+static size_t name_of_domain(const NLSemanticContext *c, NLDomainId domain)
 {
-    for (size_t i = 0; domain && i < s->name_count; ++i)
-        if (s->names[i].domain == domain)
-            return i + 1;
-    return 0;
+    return domain ? c->domains[domain - 1].entry_name : 0;
 }
 
-static size_t name_of_value(const FunctionSummary *s, NLValueId value)
+static size_t name_of_value(const NLSemanticContext *c, NLValueId value)
 {
-    for (size_t i = 0; value && i < s->name_count; ++i)
-        if (s->names[i].value == value)
-            return i + 1;
-    return 0;
+    return value ? c->values[value - 1].entry_name : 0;
 }
 
 /* A parameter whose parts all have a name, a fact that is unknown, or a rule
@@ -251,20 +267,18 @@ static bool premises_need_body(const NLSemanticContext *c, size_t function)
 
 /* Each time that a pointer is followed whose target nobody knows, it leads to
  * a new root. They are all one, so after a change no more is known of them. */
-static void premise_again(const NLSemanticContext *c, const FunctionSummary *s,
-                          NLPlaceId place)
+static bool root_again(const NLSemanticContext *c, const FunctionSummary *s,
+                       size_t name, NLPlaceId but, bool changed)
 {
-    const size_t name = c->places[place - 1].named;
-    bool again = false, changed = false;
+    bool again = false;
     for (size_t i = 0; name && !again && i < c->place_count; ++i)
-        again = i + 1 != place && c->places[i].named == name;
+        again = i + 1 != but && c->places[i].named == name;
     for (size_t i = 0; again && !changed && i < s->premise_count; ++i) {
         const Premise *const p = &s->premises[i];
         changed =
             p->kind == PREMISE_LIVE && p->a == name && (p->write || p->ends);
     }
-    if (changed)
-        premise_unnamed(c, DOOR_LOOSE, "a pointer is followed twice");
+    return again && changed;
 }
 
 static void premise_root(const NLSemanticContext *c, NLPlaceId place,
@@ -275,11 +289,11 @@ static void premise_root(const NLSemanticContext *c, NLPlaceId place,
         premise_add(c,
                     (Premise){.kind = PREMISE_LIVE,
                               .a = c->places[place - 1].named,
-                              .b = name_of_domain(s, domain),
+                              .b = name_of_domain(c, domain),
                               .write = d == DOOR_WRITE || d == DOOR_LOOP_OWNER,
                               .ends = d == DOOR_END});
-    if (s)
-        premise_again(c, s, place);
+    if (s && root_again(c, s, c->places[place - 1].named, place, false))
+        premise_unnamed(c, DOOR_LOOSE, "a pointer is followed twice");
 }
 
 static void premise_alone(const NLSemanticContext *c, NLDomainId domain,
@@ -288,7 +302,7 @@ static void premise_alone(const NLSemanticContext *c, NLDomainId domain,
     const FunctionSummary *const s = premises_of(c);
     if (!s || !door(d))
         return;
-    Premise p = {.kind = PREMISE_ALONE, .a = name_of_domain(s, domain)};
+    Premise p = {.kind = PREMISE_ALONE, .a = name_of_domain(c, domain)};
     for (size_t i = 0; i < c->place_count; ++i) {
         const size_t name = c->places[i].named;
         if (name && name <= 64 && (!c->places[i].live || i + 1 == but))
@@ -302,7 +316,7 @@ static void premise_quiet(const NLSemanticContext *c, NLDomainId domain)
     const FunctionSummary *const s = premises_of(c);
     if (s && door(DOOR_EXCLUSIVE))
         premise_add(c, (Premise){.kind = PREMISE_QUIET,
-                                 .a = name_of_domain(s, domain)});
+                                 .a = name_of_domain(c, domain)});
 }
 
 /* `pointer` leads to this new root, which only the caller knows. */
@@ -332,7 +346,7 @@ static void premise_backs(const NLSemanticContext *c, NLValueId allocation,
     if (!s || !door(DOOR_BACKING))
         return;
     premise_add(c, (Premise){.kind = PREMISE_BACKS,
-                             .a = name_of_value(s, allocation),
+                             .a = name_of_value(c, allocation),
                              .b = c->regions[region - 1].named});
 }
 
@@ -342,10 +356,10 @@ static void premise_size(NLSemanticContext *c, NLValueId storage, size_t size,
     const FunctionSummary *const s = premises_of(c);
     if (s)
         c->regions[c->values[storage - 1].occupancy.region - 1].named =
-            name_of_value(s, storage);
+            name_of_value(c, storage);
     if (s && door(DOOR_STORAGE))
         premise_add(c, (Premise){.kind = PREMISE_SIZE,
-                                 .a = name_of_value(s, storage),
+                                 .a = name_of_value(c, storage),
                                  .size = size,
                                  .alignment = alignment});
 }
@@ -363,10 +377,6 @@ static void premises_begin(Check *definition, size_t function,
     FunctionSummary *const s = premises_of(c);
     if (!s)
         return;
-    for (size_t i = 0; i < s->name_count; ++i) {
-        s->names[i].value = 0;
-        s->names[i].domain = 0;
-    }
     s->walked = true;
     for (size_t i = 0; i < f->count; ++i) {
         name_parts(

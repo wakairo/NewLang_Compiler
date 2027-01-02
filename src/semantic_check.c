@@ -1263,6 +1263,8 @@ static void premise_promise(const NLSemanticContext *, size_t door,
                             const char *);
 static void premise_relies(const NLSemanticContext *, size_t function);
 static bool premise_loose(const NLSemanticContext *, const char *);
+static bool premise_own(const NLSemanticContext *, const char *);
+static bool premises_unreached(const NLSemanticContext *, bool);
 static bool premises_need_body(const NLSemanticContext *, size_t function);
 static void note_unnamed_effect(Check *);
 
@@ -2834,7 +2836,7 @@ static bool selected_point(Check *check, NLCheckedNodeId reference,
             point->bounded |=
                 c->bindings[check->function_binding_floor + i].view.value ==
                     point->given &&
-                premise_loose(c, "an index that a parameter gives");
+                premise_own(c, "an index that a parameter gives");
         return true;
     }
     NLCheckedNodeId actual =
@@ -11269,13 +11271,19 @@ static bool call_body(Check *check, NLCheckedNodeId call,
                       NLTypeId expected_parameter)
 {
     const NLSemanticContext *const c = check->context;
-    if (function->body &&
-        function->body == told_body(c, view(check, call)->function))
-        return walk_body(check, call, function, arguments, expected_parameter,
-                         false);
-    if (!c->summaries || c->summaries->collecting)
-        return run_body(check, call, function, arguments, expected_parameter);
+    const bool told =
+        function->body &&
+        function->body == told_body(c, view(check, call)->function);
     SummaryCall audit = {0};
+    if (told || !c->summaries || c->summaries->collecting) {
+        carried_begin(check, call, function, arguments, &audit);
+        const bool passes = told ? walk_body(check, call, function, arguments,
+                                             expected_parameter, false)
+                                 : run_body(check, call, function, arguments,
+                                            expected_parameter);
+        carried_end(check, call, passes, &audit);
+        return passes;
+    }
     summary_call_begin(check, call, function, arguments, &audit);
     const bool passed =
         run_body(check, call, function, arguments, expected_parameter);
@@ -17942,6 +17950,7 @@ static void fill_reserved_value(NLSemanticContext *c, NLValueId reserved,
                                 NLValueId package)
 {
     c->values[reserved - 1] = c->values[package - 1];
+    c->values[reserved - 1].entry_name = 0;
     const NLSemanticValueView *const value = &c->values[reserved - 1];
     for (size_t i = 0; i < value->field_count; ++i)
         c->values[value->fields[i] - 1].aggregate_owner = reserved;
@@ -21902,7 +21911,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             branch.artifact->result_match_variant = variants[i];
         }
         NLPlaceId assumed = 0;
-        branch.unreached |= value.variant && variants[i] != value.variant;
+        const bool unreached = value.variant && variants[i] != value.variant;
+        branch.unreached |= unreached;
         if (branch.unreached && !borrowed &&
             !assume_link_target(&branch, binder, &assumed, a->span))
             goto failure;
@@ -21914,9 +21924,12 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         }
         sites[i] = allocation_sites(check);
         choices[i].first = paths ? paths->used : 0;
-        if (part(check, value.variant && variants[i] != value.variant) && paths)
+        if (part(check, unreached) && paths)
             paths->impossible = true;
+        const bool outer = unreached && premises_unreached(c, true);
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
+        if (unreached)
+            (void)premises_unreached(c, outer);
         if (!body)
             goto failure;
         const NLCheckedNodeView result = *view(&branch, body);
@@ -22206,6 +22219,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     }
     const size_t used =
         begin_path_replay(paths, choices[chosen_index], unreached);
+    const bool outer = unreached && premises_unreached(c, true);
     /* The checked terminal arm already owns its projected exits. */
     NLCheckedNodeId body =
         result_match || custody_case
@@ -22213,6 +22227,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                   sites[chosen_index])
             : replay_arm_body(&chosen, chosen_arm->data.arm.body,
                               sites[chosen_index]);
+    if (unreached)
+        (void)premises_unreached(c, outer);
     if (body == 0)
         goto chosen_failure;
     end_path_replay(paths, choices[chosen_index], used);

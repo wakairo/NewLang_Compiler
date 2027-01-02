@@ -192,7 +192,8 @@ typedef struct {
     bool scalar_known;
     bool span_open;
     bool span_formal; /* its length is unknown, whatever this call passed */
-    uint8_t reserved[5];
+    uint8_t reserved;
+    uint32_t entry_name; /* the audit: what the entry calls this very value */
     uint64_t absent_variants; /* see payload_bounds */
     size_t scalar_value;
     NLScalarBounds scalar_bounds;
@@ -242,6 +243,7 @@ typedef struct {
 #pragma GCC diagnostic pop
 typedef struct {
     bool live;
+    uint32_t entry_name; /* the audit: as of a value */
     NLValueId value;
 } NLSemanticDomainView;
 typedef struct {
