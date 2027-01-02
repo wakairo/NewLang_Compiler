@@ -144,6 +144,20 @@ def variant(entry, following, without, holding):
             .replace("WITHOUT", str(without)).replace("WITH", str(holding)))
 
 
+# The root that a function makes in the place of the one it received is one of its own, under a Domain of its own.
+REMADE = ("fn remake(o: T) -> T { let T { y, a, d } = o; let w = loan_exclusive_read(d) { |x| destroy(y, x) }; "
+          "finalize_domain(d); let h = lifetime_domain(); "
+          "let n = loan_read(h) { |s| initialize(w, N { v: u8(1), k: u8(1) }, s) }; " + write("n", "h", 2)
+          + read("OLD", "h", "x") + "INDEX" + "T { y: n, a: a, d: h } }\n"
+          + WHOLE.replace("BODY", "let m = remake(t0); let T { y, a, d } = m; " + read("y", "d", "v") + index("v")
+                          + "done(T { y: y, a: a, d: d }); z"))
+
+
+def remade(pointer="n", number="", value=2):
+    return (REMADE.replace("OLD", pointer).replace("INDEX", index(number, "i") if number else "")
+            .replace("store(q@v, u8(2))", f"store(q@v, u8({value}))"))
+
+
 ALONE = "governs nothing but the root of the owner"
 CASES = [
     ("edges under two Domains", OTHER_DOMAIN, "ALLOCATED-DOMAIN-MISMATCH", "the edges hand on owners"),
@@ -159,6 +173,10 @@ CASES = [
     ("what the next owner holds", HOLDS, "", ""),
     ("what the next owner holds, too large", HOLDS.replace("store(q@v, u8(1))", "store(q@v, u8(9))"),
      "SPAN-ELEMENT-BOUNDS", ""),
+    ("made again in its place", remade(number="x"), "", ""),
+    ("made again, and the old pointer", remade("y"), "P3-STALE-POINTER", ""),
+    ("made again, too large", remade(number="x", value=9), "SPAN-ELEMENT-BOUNDS", ""),
+    ("made again, too large for the caller", remade(value=9), "SPAN-ELEMENT-BOUNDS", ""),
     ("none after one, too large", variant("M::Got(t0)", "M::No", 9, 1), "SPAN-ELEMENT-BOUNDS", ""),
     ("none after one", variant("M::Got(t0)", "M::No", 3, 1), "", ""),
     ("one after none, too large", variant("M::No", "make()", 1, 9), "SPAN-ELEMENT-BOUNDS", ""),
