@@ -49,7 +49,8 @@ def other(level, number):
 def program(text):
     return (HEAD + f"""fn go(o: T, c: bool, n: usize) -> T {{ match try_heap_array<u8>(usize(3)) {{ None => {{ o }}, Some(h) => {{
     let T {{ y, a, d, k }} = o; let q = T {{ y: y, a: a, d: d, k: usize(2) }};
-    let w = {text}; release_heap(h); w }}, }} }}
+    let w = {text};
+    let z = loan_read(h) {{ |r| read(element(array_span(r), w@k)) }}; release_heap(h); w }}, }} }}
 fn try_it(c: bool, n: usize) -> unit {{ match make(usize(0)) {{ Got(m) => {{ done(go(m, c, n)) }}, No => {{ unit }}, }} }}
 fn main() -> unit {{ let a = try_it(true, usize(2)); let b = try_it(false, usize(2)); try_it(true, usize(0)) }}
 """)
@@ -87,6 +88,17 @@ def cases():
     second = loop(3, "t2", OPEN.format(3) + USE.format(3) + keep(3, "usize(2)"))
     yield "in-turn", loop(1, "q", f"let t2 = {first}; let t3 = {second}; continue(t3, i1 + usize(1));"), (
         "usize(2)", "usize(3)"), ELEMENT
+    # A round hands on the owner that it received with another number. The owner that leaves the loop, and a choice
+    # of it and itself, have that number, although it is the owner from before the loop.
+    store = "loan_write(o1) { |w| store(w@k, usize(1)) }; continue(o1, i1 + usize(1));"
+    again = OPEN.format(1) + keep(1, "usize(1)")
+    leave = "if (c) { break o1; } else { break o1; }"
+    choose = "let p = if (c) { o1 } else { o1 }; break p;"
+    for name, step, last in (("again-leave", again, leave), ("again-choose", again, choose),
+                             ("store-leave", store, leave), ("store-choose", store, choose),
+                             ("either-choose", f"if (c) {{ {store} }} else {{ {OPEN.format(1)}{other(1, 'usize(2)')} }}", choose)):
+        yield "number-" + name, loop(1, "q", step).replace("break o1;", last), ("usize(1)) }; cont" if "store" in step else
+            "k: usize(1)", "usize(4)) }; cont" if "store" in step else "k: usize(4)"), ELEMENT
     yield "deep", nested(5, other(5, "usize(2)")), ("continue(m, i5", "done(m); continue(m, i5"), USED
 
 
