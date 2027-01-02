@@ -6,8 +6,6 @@
 #include <assert.h>
 #include <dirent.h>
 
-#include "../support/parts.h"
-
 typedef struct {
     NLSource *source, *entry_source;
     NLParser *parser, *entry_parser;
@@ -312,8 +310,6 @@ static size_t allocation, failure;
 static void *pc;
 static char allocation_kind;
 static int phase, fault_phase, fault_status;
-/* This run takes every `step`-th failure point, starting at `first`. */
-static size_t first, step;
 static bool reject(char kind, void *caller)
 {
     if (!injecting || allocation++ != failure)
@@ -436,7 +432,7 @@ static void api_oom(const char *path, bool invoke)
     Input i = {0};
     syntax(&i, path);
     size_t reached = 0;
-    for (size_t f = SIZE_MAX;; f = f == SIZE_MAX ? first : f + step) {
+    for (size_t f = SIZE_MAX;; f = f == SIZE_MAX ? 0 : f + 1) {
         assert(nl_semantic_create(&i.world) == NL_CHECK_OK);
         if (invoke)
             assert(registration(&i) == NL_CHECK_OK);
@@ -467,7 +463,7 @@ static void api_oom(const char *path, bool invoke)
         i.root = NULL;
         nl_semantic_destroy(i.world);
         i.world = NULL;
-        if (f != SIZE_MAX && f + step >= reached)
+        if (f != SIZE_MAX && f + 1 == reached)
             break;
     }
     dispose(&i);
@@ -492,7 +488,7 @@ static void cli_oom(const char *path)
     assert(snprintf(output, sizeof(output), "%s/out.c", directory) > 0);
     char *args[] = {"newlangc", "--emit-c17-to", output, (char *)path};
     size_t reached = 0;
-    for (size_t f = SIZE_MAX;; f = f == SIZE_MAX ? first : f + step) {
+    for (size_t f = SIZE_MAX;; f = f == SIZE_MAX ? 0 : f + 1) {
         sentinel(output);
         struct stat before, after;
         assert(!stat(output, &before));
@@ -544,7 +540,7 @@ static void cli_oom(const char *path)
             assert(files == 1 && !closedir(d));
             assert(!p1133_cli_main(4, args));
         }
-        if (f != SIZE_MAX && f + step >= reached)
+        if (f != SIZE_MAX && f + 1 == reached)
             break;
     }
     assert(!unlink(output) && !rmdir(directory));
@@ -554,7 +550,7 @@ static void cli_oom(const char *path)
 }
 int main(int argc, char **argv)
 {
-    assert((argc == 2 || argc == 3) && nl_test_part(&first, &step));
+    assert(argc == 2 || argc == 3);
     setvbuf(stdout, NULL, _IONBF, 0);
     Input i = {0};
     prepare(&i, argv[1]);

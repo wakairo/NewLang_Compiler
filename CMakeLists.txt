@@ -203,10 +203,35 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     endfunction()
     cmake_language(DEFER CALL newlang_limit_parts)
     # The OOM-only adapter shares the frozen harness's phase state.
+    # With PARTS, a copy of the harness tries the failure points of one part.
     function(newlang_add_registration_oom target harness hit_flag)
+        set(harness "../${harness}")
+        if("PARTS" IN_LIST ARGN)
+            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/${harness}" source)
+            foreach(change "f = f == SIZE_MAX ? 0 : f + 1)=f = nl_test_next_point(f))"
+                    "if (f != SIZE_MAX && f + 1 == reached)=if (f != SIZE_MAX && nl_test_next_point(f) >= reached)")
+                string(FIND "${change}" ")=" middle)
+                math(EXPR middle "${middle} + 1")
+                string(SUBSTRING "${change}" 0 ${middle} old)
+                math(EXPR middle "${middle} + 1")
+                string(SUBSTRING "${change}" ${middle} -1 new)
+                string(FIND "${source}" "${old}" first)
+                string(FIND "${source}" "${old}" last REVERSE)
+                if(first EQUAL last)
+                    message(FATAL_ERROR "${harness} has to have both loops over failure points")
+                endif()
+                string(REPLACE "${old}" "${new}" source "${source}")
+            endforeach()
+            # After main.c, which asks the system headers for more than C17.
+            set(parts "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/parts.h")
+            string(REPLACE "#include <dirent.h>\n"
+                "#include <dirent.h>\n#include \"${parts}\"\n" source "${source}")
+            set(harness "${CMAKE_CURRENT_BINARY_DIR}/${target}.h")
+            file(CONFIGURE OUTPUT "${harness}" CONTENT "${source}" @ONLY)
+        endif()
         add_executable(${target} tests/support/function_unit_oom_wrap.c)
         target_compile_definitions(${target} PRIVATE
-            NL_TEST_OOM_HARNESS="../${harness}"
+            NL_TEST_OOM_HARNESS="${harness}"
             NL_TEST_REGISTRATION_FAULT_REACHED=${hit_flag})
         target_link_options(${target} PRIVATE
             -Wl,--wrap=nl_semantic_register_function_unit
@@ -1539,7 +1564,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_BINARY_DIR}/p1117-c217-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}")
     add_executable(p1123_safety tests/p1123/safety.c)
-    newlang_add_registration_oom(p1123_oom p1123/safety.c hit)
+    newlang_add_registration_oom(p1123_oom p1123/safety.c hit PARTS)
     foreach(target p1123_safety p1123_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1568,7 +1593,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_BINARY_DIR}/p1123-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p1133_safety tests/p1133/safety.c)
-    newlang_add_registration_oom(p1133_oom p1133/safety.c hit)
+    newlang_add_registration_oom(p1133_oom p1133/safety.c hit PARTS)
     foreach(target p1133_safety p1133_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
