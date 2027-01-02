@@ -19365,6 +19365,18 @@ static NLCheckedNodeId sum_match(Check *check, const NLSyntaxView *s)
     return id;
 }
 
+/* A ptr that a function was given tells it nothing of the variable that it
+ * may point to. A ref says in the type what the caller has to prove. */
+static void received_ptr_loan(Check *check, NLSourceSpan operand)
+{
+    fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand, "LOCAL-LOAN-PROFILE",
+         "loan_read_ptr borrows a variable of this function, and this ptr came "
+         "from outside: take a ref<read,T> parameter instead, and let the "
+         "caller "
+         "pass it in loan_read_ptr(p) { |r| f(r) }; for allocated storage, use "
+         "ref_from_ptr(read, p, domain)");
+}
+
 /* §13.8 / Draft 17.19 bounded local source gates. The implicit authority is
  * the source-local place/current incarnation, never a domain-zero fixture or
  * ptr existence. Write remains ordinary/non-exclusive mutation authority. */
@@ -19410,10 +19422,16 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
                  "loan_read_ptr requires a pointer local");
             return 0;
         }
-        if (!concrete_ref(check, binding.value, operand) ||
-            !reference_live(check, binding.value, operand))
+        if (!concrete_ref(check, binding.value, operand))
             return 0;
         const NLSemanticValueView ptr = c->values[binding.value - 1];
+        if (!ptr.reference_count && ptr.reference.named &&
+            ptr.reference.provenance == NL_PROVENANCE_UNKNOWN) {
+            received_ptr_loan(check, operand);
+            return 0;
+        }
+        if (!reference_live(check, binding.value, operand))
+            return 0;
         if (ptr.dependencies != NL_DEPENDENCY_FREE) {
             fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operand,
                  "P3-DEPENDENCIES-UNSUPPORTED", "ptr dependencies need proof");
@@ -19436,6 +19454,21 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
             c->bindings[i].view.place ==
                 (field ? field_evidence.parent : place))
             visible = true;
+    if (s->data.loan.from_ptr && root.live && root.independent_root &&
+        !root.parent_sum) {
+        if (root.governing_domain) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
+                 "LOCAL-LOAN-PROFILE",
+                 "loan_read_ptr borrows a variable, and this ptr is to "
+                 "allocated storage: use ref_from_ptr(read, p, domain), where "
+                 "domain is a ref to its LifetimeDomain");
+            return 0;
+        }
+        if (!root.implicit_local && !root.placement.region) {
+            received_ptr_loan(check, operand);
+            return 0;
+        }
+    }
     const bool fixed_array =
         !s->data.loan.from_ptr && nl_fixed_array_type(c, root.type);
     /* Section 24. A formal has no backing whose bytes are known here. */

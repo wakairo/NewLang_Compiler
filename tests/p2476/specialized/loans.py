@@ -67,7 +67,7 @@ STOPS = {
                           " payload: u8(8) }; let q = loan_read(other) { |r| ptr_from_ref(r) };"
                           f" let j = if (c) {{ p }} else {{ q }}; {READ.replace('(p)', '(j)')} }}\n"
                           + main("let x = pick(true);", "")),
-    "a pointer from a caller": ("P3-UNKNOWN-PROVENANCE",
+    "a pointer from a caller": ("LOCAL-LOAN-PROFILE",
                                 f"fn get(p: ptr<Node>) -> u8 {{ {READ} }}\n" + main("let x = get(p);")),
 }
 

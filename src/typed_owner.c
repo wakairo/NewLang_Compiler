@@ -55,6 +55,13 @@ NLCheckStatus nl_owner_package_relations(const NLSemanticContext *c,
                               "pointer origin is not current");
     const NLSemanticPlaceView root = c->places[f.place - 1];
     const NLSemanticTypeView h = c->types[target - 1].view;
+    /* A variable has no allocation. Of another root, this may be unknown. */
+    if (root.type == target && root.independent_root && root.parent_sum == 0 &&
+        root.placement.region == 0 && !root.implicit_local)
+        return relation_error(
+            diagnostic, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+            "P193-CALL-ROOT-PRECISION",
+            "the allocation that the root is in is unknown here");
     if (root.type != target || !root.independent_root || root.parent_sum != 0 ||
         root.parent_aggregate != 0 || root.placement.region == 0 ||
         root.placement.region > c->region_count || !h.layout_known ||
