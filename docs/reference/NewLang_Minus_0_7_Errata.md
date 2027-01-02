@@ -50,10 +50,11 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A17 | 循環する関数の呼出しの解析の下限と、深さの上限 | §34.8（§§27.5、29） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8120690124) |
 | A19 | 腕や周の中で変えた・組み直した・作り直した・新しく作った持ち主と、異なる持ち主を、IF・MATCH・`break`・`continue`・`return` で選んで渡す形 | §§18.1e、34.2、34.9 | オーナー（ [3形](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8281066126) ）と [C](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281433395) |
 | A20 | `HeapArray<T>` と、それを持つ積を、`loop` の仮引数で運び、取り替える形 | §3.2c（§§18.1e、34.6、34.9） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8297713164)。積も含む読みと、入替えの後の `continue` の一文は [C](https://github.com/wakairo/NewLang_Compiler/issues/2688#issuecomment-8298013050) |
+| A21 | 呼出し先の本体を渡さない方式を選ぶ時の、情報の読み方。書いていないことを「無い」と結論できる条件と、引受けを証明と分けること | §28.8 | [C](https://github.com/wakairo/NewLang_Compiler/issues/2698#issuecomment-8304111493)。今の版の受理は変わらない |
 
 A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。その Deferred の文は、A19 で外した。
 
-A10〜A17、A19、A20 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
+A10〜A17、A19〜A21 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
 
 ### 追加の中の直し（本文に反映済み）
 
