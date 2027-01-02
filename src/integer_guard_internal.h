@@ -273,6 +273,11 @@ bool nl_integer_replay_raw_range(const NLCheckedFragment *,
 /* The value that a chain of Copies started from, or zero. */
 NLValueId nl_integer_value_origin(const NLCheckedFragment *,
                                   const NLSemanticContext *, NLCheckedNodeId);
+/* Prove that a number is not above the length of a span, or is below it. False
+ * signals workspace OOM. */
+bool nl_integer_in_length(const NLCheckedFragment *, const NLSemanticContext *,
+                          NLCheckedNodeId number, NLCheckedNodeId span,
+                          bool below, bool widely, NLIntegerPath, bool *holds);
 /* Prove that two spans have one length. False signals workspace OOM. */
 bool nl_integer_same_length(const NLCheckedFragment *,
                             const NLSemanticContext *, NLCheckedNodeId left,

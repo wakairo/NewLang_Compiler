@@ -121,7 +121,10 @@ NLCheckStatus nl_body_create_told(const char *text,
     if (status != NL_CHECK_OK)
         return status;
     for (NLSyntaxNode *n = body->syntax->nodes; n; n = n->owned_next)
-        if (n->view.kind == NL_SYNTAX_EXPR_CALL)
+        if (n->view.kind == NL_SYNTAX_EXPR_CALL &&
+            n->view.data.call.callee.end_byte -
+                    n->view.data.call.callee.start_byte ==
+                1) /* `c`, and not `len` or `assert` */
             n->view.kind = NL_SYNTAX_FOREIGN_CALL;
     *out = body;
     return NL_CHECK_OK;

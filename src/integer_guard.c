@@ -5099,6 +5099,25 @@ NLValueId nl_integer_value_origin(const NLCheckedFragment *f,
     return copy_origin(&f, world, node->results[0].value, node->type);
 }
 
+bool nl_integer_in_length(const NLCheckedFragment *f,
+                          const NLSemanticContext *world,
+                          NLCheckedNodeId number, NLCheckedNodeId span,
+                          bool below, bool widely, NLIntegerPath path,
+                          bool *holds)
+{
+    const LinearGoal goal = {.fragment = f,
+                             .world = world,
+                             .added = number,
+                             .length = span,
+                             .constant = below};
+    NLCheckedFragment *const body = (NLCheckedFragment *)function_fragment(f);
+    const bool wide = body->wide;
+    body->wide |= widely;
+    const bool done = linear_proved(&goal, path, holds);
+    body->wide = wide;
+    return done;
+}
+
 bool nl_integer_same_length(const NLCheckedFragment *f,
                             const NLSemanticContext *world,
                             NLCheckedNodeId left, NLCheckedNodeId right,
