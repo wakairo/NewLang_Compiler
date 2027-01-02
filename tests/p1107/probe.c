@@ -224,7 +224,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(NLCheckedKind, outer_fn, kind, NL_CHECKED_REPLACE);
     MUTATE(bool, outer_fn, caller_effects, true);
     MUTATE(bool, outer_fn, hidden_dependencies, true);
-    MUTATE(bool, outer_fn, owner_receiver, true);
     MUTATE(size_t, outer_fn, count, 0);
     MUTATE(NLTypeId *, outer_fn, parameters, NULL);
     NLFunctionBody *plan = outer_fn->body;
@@ -240,7 +239,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(NLCheckedKind, fn, kind, NL_CHECKED_REPLACE);
     MUTATE(bool, fn, caller_effects, true);
     MUTATE(bool, fn, hidden_dependencies, true);
-    MUTATE(bool, fn, owner_receiver, true);
     MUTATE(size_t, fn, count, 0);
     NLFunctionBody *saved_body = fn->body;
     fn->body = a.owner->body_owner;

@@ -184,28 +184,6 @@ bool nl_transport_relay_signature(const NLSemanticContext *c,
            nl_transport_target(c, result);
 }
 
-/* Shape of a source definition, with no authority at an actual call.
- * Only CHECK can establish the two incoming originals and their exits. */
-bool nl_owner_choice_signature(const NLSemanticContext *c,
-                               const NLTypeId *parameters, size_t count,
-                               NLTypeId result)
-{
-    if (count < 2 || !nl_transport_target(c, result) ||
-        !c->types[result - 1].one_backing_target)
-        return false;
-    size_t owners = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const NLTypeId type = parameters[i];
-        if (type == result)
-            ++owners;
-        else if (type != nl_semantic_core_type(c, NL_TYPE_BOOL) &&
-                 type != nl_semantic_core_type(c, NL_TYPE_U8) &&
-                 type != nl_semantic_core_type(c, NL_TYPE_USIZE))
-            return false;
-    }
-    return owners == 2;
-}
-
 NLCheckStatus nl_allocated_grant(NLSemanticContext *c, NLTypeId option,
                                  NLTypeId h, bool success,
                                  NLCheckedNodeView *event,

@@ -1,5 +1,7 @@
 /* Reuse the existing P-owned real-source loader and OOM wrappers only. */
+#define NEWLANG_TEST_ORDINARY
 #include "../p1463/program.h"
+#include "../support/owner_call.h"
 
 typedef struct {
     NLCheckedFragment *f;
@@ -18,7 +20,7 @@ static bool collect1517(NLCheckedFragment *f, size_t depth)
         NLCheckedNodeView *n = &f->nodes[id - 1];
         CHECK(count1517 < 512);
         nodes1517[count1517++] = (Site){f, id};
-        if (n->owner_call.entry_proved) {
+        if (owner_call(f, id).present) {
             CHECK(!receiver1517);
             receiver1517 = f;
             receiver_call1517 = id;
@@ -57,40 +59,36 @@ static bool attack1517(const char *path)
     size_t checked = 0;
     NLCheckedNodeView *call = &receiver1517->nodes[receiver_call1517 - 1];
     NLCheckedNodeView saved = *call;
-    for (size_t k = 0; k < 9; ++k) {
+    for (size_t k = 0; k < 4; ++k) {
         switch (k) {
         case 0:
-            call->owner_call.inputs[1] = call->owner_call.inputs[2];
+            call->first_argument = 0;
             break;
         case 1:
-            call->owner_call.parameters[1] = call->owner_call.donor[1];
+            call->argument_count = 2;
             break;
         case 2:
-            call->owner_call.donor[2] = call->owner_call.parameters[2];
+            call->function = 0;
             break;
         case 3:
-            call->owner_call.root = 0;
-            break;
-        case 4:
-            call->owner_call.incarnation = 0;
-            break;
-        case 5:
-            call->owner_call.domain = 0;
-            break;
-        case 6:
-            call->owner_call.range.region = 0;
-            break;
-        case 7:
-            call->owner_call.definition.step_count = 0;
-            break;
-        case 8:
-            call->owner_call.post_proved = false;
+            call->body_backed = false;
             break;
         }
-        bool bad = refused(&p, "receiver actual/formal/original/domain/post");
+        bool bad = refused(&p, "receiver call record");
         *call = saved;
         CHECK(bad);
         ++checked;
+    }
+    /* The pointer, the Allocation and the LifetimeDomain, one at a time. */
+    NLCheckedNodeId argument = call->first_argument;
+    while (argument) {
+        NLCheckedNodeView *n = &receiver1517->nodes[argument - 1], old = *n;
+        n->results[0].value = 0;
+        bool bad = refused(&p, "receiver actual value");
+        *n = old;
+        CHECK(bad);
+        ++checked;
+        argument = old.next_argument;
     }
     const NLSemanticContext *world = receiver1517->context;
     receiver1517->context = foreign.context;

@@ -2165,12 +2165,10 @@ static bool current_helper_entry(const NLCurrentLoopProof *s,
                                                              : NL_TYPE_U8) &&
            fn->result == nl_semantic_core_type(c, NL_TYPE_U8) &&
            !fn->caller_effects && !fn->hidden_dependencies &&
-           !fn->owner_receiver &&
            predicate_name(s->graphs[1].fragment, s->helper_name, fn->name) &&
            fn->body->syntax == s->helper_syntax &&
            fn->body->source == s->helper_source && fn->body->count == 1 &&
-           fn->body->parameter_names[0] == s->helper_parameter_name &&
-           !fn->body->owner_definition.definition_checked;
+           fn->body->parameter_names[0] == s->helper_parameter_name;
 }
 
 static NLCheckStatus seal_current_cycle(NLLinearBreakProof *p)
@@ -2347,11 +2345,9 @@ static NLCheckStatus validate_current_cycle(const NLLinearBreakProof *p,
                     nl_semantic_core_type(c->worlds[i], NL_TYPE_USIZE) ||
                 fn->result != nl_semantic_core_type(c->worlds[i], NL_TYPE_U8) ||
                 fn->caller_effects || fn->hidden_dependencies ||
-                fn->owner_receiver || fn->body != c->plan ||
-                c->plan->count != 1 || c->plan->syntax != c->syntax ||
-                c->plan->source != c->source ||
-                c->plan->parameter_names[0] != c->parameter_name ||
-                c->plan->owner_definition.definition_checked)
+                fn->body != c->plan || c->plan->count != 1 ||
+                c->plan->syntax != c->syntax || c->plan->source != c->source ||
+                c->plan->parameter_names[0] != c->parameter_name)
                 return bad;
         }
         NLPureU8Call pure_capture;

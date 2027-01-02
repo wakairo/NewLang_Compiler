@@ -1,4 +1,5 @@
 add_executable(p1539_public_owned tests/p1539/public_owned.c)
+target_include_directories(p1539_public_owned PRIVATE src)
 target_link_libraries(p1539_public_owned PRIVATE newlang_semantic newlang_parser)
 foreach(variant zero nonzero)
     if(variant STREQUAL "zero")

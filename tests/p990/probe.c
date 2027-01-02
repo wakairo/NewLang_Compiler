@@ -64,7 +64,7 @@ static bool run(const char *path, bool direct, size_t expected_old)
     NLCheckedNodeId formal_ref = replace->first_argument;
     const NLSource *saved_source = f->source, *body_source = body->source;
     NLFunctionBody *saved_plan = body->body_owner;
-    for (size_t fault = 0; fault < 26; ++fault) {
+    for (size_t fault = 0; fault < 25; ++fault) {
         NLCheckedNodeView call = f->nodes[x.call - 1],
                           loan = f->nodes[x.parameters.loan - 1],
                           arg = f->nodes[x.parameters.arguments[0] - 1],
@@ -139,21 +139,18 @@ static bool run(const char *path, bool direct, size_t expected_old)
             current->functions[function].caller_effects = true;
             break;
         case 20:
-            current->functions[function].owner_receiver = true;
-            break;
-        case 21:
             current->functions[function].hidden_dependencies = true;
             break;
-        case 22:
+        case 21:
             body->source = z.body->source;
             break;
-        case 23:
+        case 22:
             body->body_owner = z.body->body_owner;
             break;
-        case 24:
+        case 23:
             f->nodes[x.parameters.loan - 1].loan.from_ptr = true;
             break;
-        case 25:
+        case 24:
             saved_function.parameters[0] = parameter_types[1];
             break;
         }

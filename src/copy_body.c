@@ -2009,7 +2009,6 @@ static bool parameter_entry(const NLCopyBodyProof *p,
         fn->result != call->type || now->result != fn->result ||
         now->caller_effects != fn->caller_effects ||
         now->hidden_dependencies != fn->hidden_dependencies ||
-        now->owner_receiver != fn->owner_receiver ||
         nl_checked_context(p->owner) != current ||
         p->owner->body_owner != p->body || p->owner->source != p->source ||
         p->body->source != p->source || now->count != 2 || !now->parameters ||
@@ -2321,7 +2320,7 @@ static NLCheckStatus copy_body_validate(const NLCheckedFragment *caller,
         nl_checked_context(f) != c || f->body_owner != p->body ||
         f->source != p->source || f->source != p->body->source ||
         fn->body != p->body || fn->kind != NL_CHECKED_REGISTERED_CALL ||
-        fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
+        fn->caller_effects || fn->hidden_dependencies ||
         (!p->formal_write && !p->readonly_parameter &&
          (fn->count || p->body->count)) ||
         call->type != nl_semantic_core_type(c, NL_TYPE_U8) ||

@@ -15,8 +15,7 @@ static inline bool nl_pure_widening_function(const NLSemanticContext *c,
            fn->parameters &&
            fn->parameters[0] == nl_semantic_core_type(c, NL_TYPE_U8) &&
            fn->result == nl_semantic_core_type(c, NL_TYPE_USIZE) && fn->body &&
-           fn->body->syntax && !fn->caller_effects &&
-           !fn->hidden_dependencies && !fn->owner_receiver;
+           fn->body->syntax && !fn->caller_effects && !fn->hidden_dependencies;
 }
 
 /* Shared private numeric consumer. The existing source checker establishes
@@ -659,8 +658,7 @@ static inline bool nl_pure_u8_unit_function(const NLSemanticContext *c,
            fn->parameters &&
            fn->parameters[0] == nl_semantic_core_type(c, NL_TYPE_U8) &&
            fn->result == nl_semantic_unit_type(c) && fn->body &&
-           fn->body->syntax && !fn->caller_effects &&
-           !fn->hidden_dependencies && !fn->owner_receiver;
+           fn->body->syntax && !fn->caller_effects && !fn->hidden_dependencies;
 }
 
 /* Use the ordinary scalar Copy walk on an exact non-owning body. A unit
@@ -960,8 +958,8 @@ static NLSymbolId nl_scalar_invocation_formal_at(const NLCheckedFragment *f,
         !fn->body->parameter_names[0] || !fn->body->syntax ||
         body->body_owner != fn->body || body->source != fn->body->source ||
         nl_syntax_tree_source(fn->body->syntax) != fn->body->source ||
-        fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
-        !arg || arg->next_argument || arg->result_count != 1 ||
+        fn->caller_effects || fn->hidden_dependencies || !arg ||
+        arg->next_argument || arg->result_count != 1 ||
         arg->type != parameter || arg->parameter_type != parameter ||
         !predicate_name(f, call->name, fn->name))
         return 0;

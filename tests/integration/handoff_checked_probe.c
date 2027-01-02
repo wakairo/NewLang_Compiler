@@ -1,5 +1,7 @@
 /* Independent checked-only expectation probe. Original AST already disposed. */
+#define NEWLANG_TEST_ORDINARY
 #include "../support/node_checked.h"
+#include "../support/owner_call.h"
 static bool walk(const NLCheckedFragment *f)
 {
     for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
@@ -37,14 +39,10 @@ static bool walk(const NLCheckedFragment *f)
             printf("FIELD %zu %zu %zu %zu %zu\n", v->field.base,
                    v->field.nominal, v->field.child, v->field.child_incarnation,
                    v->reference_result.scope);
-        if (v->owner_call.entry_proved) {
-            CHECK(v->owner_call.post_proved);
-            printf("CALL %zu %zu %zu %zu %zu\n", v->function,
-                   v->owner_call.parameters[0], v->owner_call.parameters[1],
-                   v->owner_call.parameters[2],
-                   v->owner_call.definition.step_count == 5 ? (size_t)1
-                                                            : (size_t)0);
-        }
+        const OwnerCall o = owner_call(f, i);
+        if (o.present)
+            printf("CALL %zu %zu %zu %zu %zu\n", v->function, o.parameters[0],
+                   o.parameters[1], o.parameters[2], o.root_reads);
         const NLCheckedFragment *b = nl_checked_call_body(f, i);
         if (b != NULL)
             CHECK(walk(b));

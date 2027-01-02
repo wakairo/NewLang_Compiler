@@ -121,7 +121,8 @@ BROKEN = {
     "first again": (dict(end=PICKED + again("first")), {"P3-USE-AFTER-CONSUME"}),
     "second again": (dict(end=PICKED + again("second")), {"P3-USE-AFTER-CONSUME"}),
     "raw of the other": (dict(change=replaced("{ " + SECOND, "{ let OneBacking { allocation: a, raw: other } = first; "
-                                              + SECOND.replace("raw);", "other);"))), {"P4-ALLOCATION-MISMATCH"}),
+                                              + SECOND.replace("raw);", "other);"))),
+                         {"P4-ALLOCATION-MISMATCH", "P3-USE-AFTER-CONSUME"}),  # `first` is also kept after it was taken apart
     "released and kept": (dict(change=replaced("{ " + SECOND, "{ " + FIRST)), {"P3-USE-AFTER-CONSUME"}),
 }
 
@@ -177,7 +178,7 @@ def main():
         once = program("returns")
         body = once[once.index("    match"):once.index("\n}\nfn main")]
         result = compiled(once.replace(body, body + ";\n" + body), "--check")
-        assert result.returncode == 3 and "ALLOCATED-CARDINALITY-PROFILE" in result.stderr, result
+        assert result.returncode == 3 and "CONTROL-PATH-LIMIT" in result.stderr, result
     assert (native, refused) == (216, 110), (native, refused)
     print(f"helper choices: {native} native runs, {refused} broken programs refused")
 

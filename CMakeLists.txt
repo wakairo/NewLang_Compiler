@@ -2127,17 +2127,6 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-EXIT.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-RAW-inner-scope.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-REUSE.nl")
-    add_executable(p2199_owned_view tests/p2199/owned_view.c)
-    target_link_libraries(p2199_owned_view PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME p2199_owner_view.unit COMMAND p2199_owned_view
-        1 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-true.nl"
-        1 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-false.nl"
-        2 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-else-true.nl"
-        2 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-else-false.nl"
-        3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-true.nl"
-        3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-false.nl"
-        0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-true.nl"
-        0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-false.nl")
     add_executable(p2204_result_probe tests/p2204/probe.c)
     target_link_libraries(p2204_result_probe PRIVATE newlang_semantic newlang_parser)
     add_test(NAME p2204_result_native.integration
@@ -3157,10 +3146,13 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     endforeach()
     add_executable(typed_owner_test tests/unit/typed_owner_test.c)
     target_link_libraries(typed_owner_test PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
-    target_link_options(typed_owner_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    foreach(group definition evidence precision faults)
+    target_link_options(typed_owner_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc
+        -Wl,--wrap=nl_owner_package_relations)
+    foreach(group definition evidence faults)
         add_test(NAME typed_owner_${group}.unit COMMAND typed_owner_test ${group} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl)
     endforeach()
+    add_test(NAME typed_owner_precision.unit COMMAND typed_owner_test precision
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/holding/corresponding.nl)
 
     add_executable(two_heap_checked_probe tests/integration/two_heap_checked_probe.c)
     target_link_libraries(two_heap_checked_probe PRIVATE newlang_semantic newlang_parser)

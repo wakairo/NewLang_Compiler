@@ -2733,7 +2733,7 @@ static bool v1_call_parameter_kind(const NLCheckedFragment *f,
         fn->result != call->type || fn->count != call->argument_count ||
         fn->body->count != fn->count || fn->count > 2 ||
         (fn->count && !fn->parameters) || fn->caller_effects ||
-        fn->hidden_dependencies || fn->owner_receiver)
+        fn->hidden_dependencies)
         return false;
     *parameter = 0;
     if (fn->count == 0)
@@ -3583,8 +3583,7 @@ static bool v1_bool_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
     const NLCheckedNodeView *selection = nl_checked_node_view(f, condition_of);
     if (!call || call->kind != NL_CHECKED_REGISTERED_CALL ||
-        !call->body_backed || call->owner_call.definition.definition_checked ||
-        call->terminates ||
+        !call->body_backed || call->terminates ||
         (!bool_root_value(f, id) &&
          (p->scalar_depth || !selection || selection->kind != NL_CHECKED_IF ||
           selection->initializer != id || !bool_root_value(f, condition_of))))
@@ -3663,8 +3662,7 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
     }
     const NLCheckedNodeView *call = nl_checked_node_view(fragment, id);
     if (call == NULL || call->kind != NL_CHECKED_REGISTERED_CALL ||
-        !call->body_backed || call->owner_call.definition.definition_checked ||
-        call->terminates)
+        !call->body_backed || call->terminates)
         return false;
     if (call->type ==
         nl_semantic_core_type(nl_checked_context(fragment), NL_TYPE_BOOL))
@@ -7444,6 +7442,12 @@ static bool close_stage(DiagnosticStage *stage, FILE *stream)
     return ok;
 }
 
+static bool stopped_at_signature(const NLRefusal *refusal)
+{
+    const char *const code = refusal->diagnostic.diagnostic.code;
+    return code && strcmp(code, "P8-SIGNATURE-PRECISION") == 0;
+}
+
 /* The specialized routes keep every program that they already compile. Where
  * they refuse one, the ordinary route decides the same source: what CHECK
  * accepts does not depend on a route that happens to recognize the shape. The
@@ -7452,8 +7456,9 @@ static bool close_stage(DiagnosticStage *stage, FILE *stream)
  * accepts was refused by code generation alone, which --check would confirm;
  * that refusal is reported before one by CHECK. Of two refusals by CHECK, the
  * ordinary one tells about a loop and about what an author vouches for, unless
- * it knows no such operation, and the first about a declaration. A host failure
- * is no refusal: it is reported as it is. */
+ * it knows no such operation, and the first about a declaration. Where the
+ * first stopped at a signature, it saw no body, and the ordinary one tells. A
+ * host failure is no refusal: it is reported as it is. */
 static int compile_unit(const char *path, const NLSource *source,
                         bool check_only, const char *export_name, FILE *output,
                         const ExportLibrary *library, bool assume_contracts,
@@ -7524,6 +7529,7 @@ static int compile_unit(const char *path, const NLSource *source,
         if (decided || readings[0].undeclared || readings[0].recursive ||
             (results[0] == CHECK_REFUSED &&
              (results[i] == GENERATION_REFUSED || !readings[0].retained ||
+              stopped_at_signature(&refusals[0]) ||
               (readings[0].vouched &&
                (status != NL_CHECK_SEMANTIC_UNSUPPORTED ||
                 readings[0].status == status)))))

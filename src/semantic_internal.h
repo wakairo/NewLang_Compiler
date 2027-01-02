@@ -187,7 +187,6 @@ typedef struct NLFunctionBody {
     char *parameter_names[NL_SEMANTIC_MAX_PARAMETERS];
     size_t count;
     char *foreign; /* its name in C, or NULL (section 31.2) */
-    NLTypedOwnerDefinition owner_definition;
     uint64_t
         custody_cases; /* independently checked variants of the owning formal */
 } NLFunctionBody;      /* immutable plan; only ownership count is mutable */
@@ -198,7 +197,7 @@ typedef struct {
     NLTypeId *parameters;
     size_t count;
     NLTypeId result;
-    bool caller_effects, hidden_dependencies, owner_receiver;
+    bool caller_effects, hidden_dependencies;
     NLFunctionBody *body; /* owned retained plan, NULL for signature-only */
     /* For a function that a chain of calls can enter again: what a call does
      * as far as the signature tells, and the first function of its cycle. */
@@ -394,9 +393,6 @@ struct NLCheckedFragment {
     struct NLCapturedReads *captured_reads; /* owned temporal read events */
     NLCapturedClosure *captured_closure;
     void (*destroy_captured_closure)(NLCapturedClosure *);
-    NLSemanticContext *owner_entry; /* exact pre-callee actual world snapshot */
-    NLCheckedNodeId owner_entry_call;
-    void (*destroy_owner_entry)(NLSemanticContext *);
     /* Nested allocation proof target; owned ancestor-only closed snapshot,
      * independent of either hypothetical arm and later lexical cleanup. */
     NLSemanticContext *captured_post;
@@ -532,16 +528,7 @@ NLCheckStatus nl_body_create_span(const NLSource *, NLSourceSpan,
                                   NLFunctionBody **);
 NLCheckStatus nl_body_retain(NLFunctionBody *);
 void nl_body_release(NLFunctionBody *);
-bool nl_owner_signature(const NLSemanticContext *, const NLTypeId *, size_t,
-                        NLTypeId);
-/* Independent symbolic checking: read-only registry, no concrete value/place
- * operations, no assumption that the three symbolic parameters correlate. */
-NLCheckStatus nl_owner_definition(const NLSemanticContext *, NLFunctionBody *,
-                                  NLTypeId, NLTypedOwnerDefinition *,
-                                  NLCheckDiagnostic *);
-NLCheckStatus nl_owner_relations(const NLSemanticContext *, const NLValueId *,
-                                 const NLTypedOwnerDefinition *, NLSourceSpan,
-                                 NLCheckDiagnostic *);
+/* Compiler-internal predicate; consumes nothing, mints nothing. */
 NLCheckStatus nl_owner_package_relations(const NLSemanticContext *,
                                          const NLValueId *, NLTypeId,
                                          NLValueId aggregate, NLSourceSpan,
@@ -777,8 +764,6 @@ NLCheckStatus nl_allocated_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
 NLTypeId nl_transport_target(const NLSemanticContext *, NLTypeId);
 bool nl_transport_relay_signature(const NLSemanticContext *, const NLTypeId *,
                                   size_t, NLTypeId);
-bool nl_owner_choice_signature(const NLSemanticContext *, const NLTypeId *,
-                               size_t, NLTypeId);
 /* Derive a CLOSED prefix from the incoming single live allocated H only.
  * This is a comparison target, never source cleanup or an arm import.
  * Success owns *out; failure leaves output/certificate untouched. */

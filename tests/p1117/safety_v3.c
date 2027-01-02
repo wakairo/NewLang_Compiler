@@ -165,9 +165,6 @@ static void negatives(const char *path)
     fn->caller_effects = true;
     refused(&a, "current effects");
     *fn = entry;
-    fn->owner_receiver = true;
-    refused(&a, "current owner kind");
-    *fn = entry;
     fn->parameters = NULL;
     refused(&a, "NULL signature");
     *fn = entry;

@@ -843,7 +843,7 @@ quantity_source_function(const NLSemanticContext *c, size_t id, size_t count,
     if (fn->kind != NL_CHECKED_REGISTERED_CALL || fn->count != count ||
         fn->result != type || !fn->body || !fn->body->syntax ||
         !fn->body->source || fn->body->count != count || fn->caller_effects ||
-        fn->hidden_dependencies || fn->owner_receiver)
+        fn->hidden_dependencies)
         return NULL;
     return fn;
 }
@@ -2215,7 +2215,7 @@ static bool guarded_byte_named_writer_source(const NLSource *source,
             fn->count != 2 || !fn->parameters || fn->parameters[1] != u8 ||
             fn->result != u8 ||
             !nl_c17_scalar_ref(c, fn->parameters[0], u8, NL_ACCESS_WRITE) ||
-            fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver)
+            fn->caller_effects || fn->hidden_dependencies)
             return false;
 
         const NLFunctionBody *writer = fn->body;
@@ -2307,7 +2307,7 @@ static const NLSyntaxNode *guarded_byte_readonly_end(const NLSource *source,
     const NLFunctionEntry *fn = guarded_byte_source_call(
         source, c, call, u8, scalar ? u8 : nl_semantic_unit_type(c));
     if (!fn || !fn->body || !fn->body->syntax || fn->caller_effects ||
-        fn->hidden_dependencies || fn->owner_receiver ||
+        fn->hidden_dependencies ||
         !guarded_byte_source_name(source, call->data.call.arguments, supplied))
         return NULL;
     item = nl_syntax_next_argument(item);
@@ -5736,7 +5736,7 @@ static bool literal_divisor_body_at(const NLCheckedFragment *f,
         fn->result != unit || !fn->body || fn->body->count ||
         !fn->body->syntax || f->body_owner != fn->body ||
         f->source != fn->body->source || fn->caller_effects ||
-        fn->hidden_dependencies || fn->owner_receiver)
+        fn->hidden_dependencies)
         return false;
     if (f->arm_count || has_composed_actual(f, c))
         return operation == NL_USIZE_ANY_FIXED_DIVISOR &&

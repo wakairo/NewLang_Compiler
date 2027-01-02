@@ -1,6 +1,8 @@
 /* P1515 C1150 public-only observation of authentic source-issued artifacts.
  * No semantic seed, private headers, artifact mutation, emission or guest run.
  */
+#include "../support/ordinary_reading.h"
+#include "../support/owner_call.h"
 #include "newlang/checked.h"
 #include "newlang/copy_body.h"
 #include "newlang/parser.h"
@@ -65,81 +67,31 @@ static int closed(const NLSemanticContext *c, size_t regions)
 static int owner(const NLCheckedFragment *f, NLCheckedNodeId id)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(f, id);
-    const NLSemanticContext *entry = nl_checked_owner_entry(f, id);
     const NLSemanticContext *post = nl_checked_context(f);
     const NLCheckedFragment *body = nl_checked_call_body(f, id);
-    NLTypedOwnerDefinition d;
-    NLSemanticSnapshot s;
-    NLSemanticPlaceView p, dead;
-    NLSemanticValueView ptr, a, life;
-    NLSemanticBackingView r, dead_r;
-    NLSemanticDomainView domain, dead_domain;
-    NEED(n && entry && entry != post && body && n->body_backed &&
-         nl_checked_context(body) == post && n->owner_call.entry_proved &&
-         n->owner_call.post_proved && n->argument_count == 3 &&
-         !n->result_count && nl_semantic_snapshot(entry, &s) &&
-         s.backing_regions == 2 && s.domains == 2);
-    NEED(nl_semantic_function_applicability(post, n->function, &d) &&
-         d.definition_checked && d.requirements == NL_OWNER_ALL_REQUIREMENTS &&
-         d.step_count == 5 && d.target == n->owner_call.definition.target);
-    for (size_t i = 0; i < 5; ++i)
-        NEED(d.steps[i] == (NLTypedOwnerStep)i &&
-             n->owner_call.definition.steps[i] == d.steps[i]);
-    NEED(nl_semantic_value_view(entry, n->owner_call.inputs[0], &ptr) &&
-         nl_semantic_value_view(entry, n->owner_call.inputs[1], &a) &&
-         nl_semantic_value_view(entry, n->owner_call.inputs[2], &life) &&
-         ptr.reference.provenance == NL_PROVENANCE_VALID &&
-         ptr.reference.place == n->owner_call.root &&
-         ptr.reference.incarnation == n->owner_call.incarnation &&
-         a.allocation_region == n->owner_call.range.region &&
-         life.domain == n->owner_call.domain);
-    NEED(nl_semantic_place_view(entry, n->owner_call.root, &p) && p.live &&
-         p.independent_root && p.type == d.target &&
-         p.incarnation == n->owner_call.incarnation &&
-         p.governing_domain == life.domain && p.placement.start == 0 &&
-         p.placement.region == a.allocation_region &&
-         p.placement.length == n->owner_call.range.length &&
-         nl_semantic_backing_view(entry, a.allocation_region, &r) && r.live &&
-         r.size == p.placement.length && r.ordinary_read && r.ordinary_write &&
-         nl_semantic_domain_view(entry, life.domain, &domain) && domain.live &&
-         domain.value == n->owner_call.inputs[2]);
-    size_t others = 0;
-    for (size_t i = 1; i <= s.places; ++i) {
-        NLSemanticPlaceView q;
-        NEED(nl_semantic_place_view(entry, i, &q));
-        if (i != n->owner_call.root && q.live && q.independent_root &&
-            q.placement.region) {
-            ++others;
-            NEED(q.placement.region != a.allocation_region &&
-                 q.governing_domain != life.domain);
-        }
-    }
-    NEED(others == 1);
+    const OwnerCall o = owner_call(f, id);
+    NLSemanticPlaceView dead;
+    NLSemanticBackingView dead_r;
+    NLSemanticDomainView dead_domain;
+    NEED(o.present && o.root && o.incarnation && o.region && o.domain);
     NLCheckedNodeId argument = n->first_argument;
     for (size_t i = 0; i < 3; ++i) {
         NLSemanticBindingView formal, donor;
         const NLCheckedNodeView *arg = nl_checked_node_view(f, argument);
-        NEED(arg && arg->kind == NL_CHECKED_IDENTIFIER &&
-             arg->result_count == 1 &&
-             arg->results[0].value == n->owner_call.inputs[i] &&
-             arg->symbol == n->owner_call.donor[i] &&
+        NEED(arg &&
              arg->value_use == (i ? NL_VALUE_CONSUMED : NL_VALUE_COPIED) &&
-             n->owner_call.donor[i] != n->owner_call.parameters[i] &&
-             nl_semantic_binding_view(post, n->owner_call.parameters[i],
-                                      &formal) &&
-             formal.value == n->owner_call.inputs[i] &&
-             nl_semantic_binding_view(entry, n->owner_call.donor[i], &donor));
+             nl_semantic_binding_view(post, o.parameters[i], &formal) &&
+             nl_semantic_binding_view(post, o.donor[i], &donor));
         if (i)
             NEED(donor.availability == NL_CONSUMED &&
                  formal.availability == NL_CONSUMED);
         argument = arg->next_argument;
     }
-    NEED(!argument && nl_semantic_place_view(post, n->owner_call.root, &dead) &&
-         !dead.live && dead.incarnation == p.incarnation &&
-         !dead.current_value && !dead.placement.region &&
-         nl_semantic_backing_view(post, a.allocation_region, &dead_r) &&
-         !dead_r.live &&
-         nl_semantic_domain_view(post, life.domain, &dead_domain) &&
+    NEED(nl_semantic_place_view(post, o.root, &dead) && !dead.live &&
+         dead.incarnation == o.incarnation && !dead.current_value &&
+         !dead.placement.region &&
+         nl_semantic_backing_view(post, o.region, &dead_r) && !dead_r.live &&
+         nl_semantic_domain_view(post, o.domain, &dead_domain) &&
          !dead_domain.live);
     size_t ends = 0, erases = 0, finals = 0, frees = 0, optional_reads = 0;
     size_t read_end = 0, destroy_start = 0;
@@ -149,13 +101,12 @@ static int owner(const NLCheckedFragment *f, NLCheckedNodeId id)
         if (v->kind == NL_CHECKED_REF_FROM_PTR) {
             NLSemanticValueView ref;
             NLSemanticScopeView scope;
-            NEED(v->result_count == 1 &&
-                 v->lifetime_place == n->owner_call.root &&
-                 v->lifetime_incarnation == p.incarnation &&
-                 v->lifetime_domain == life.domain &&
+            NEED(v->result_count == 1 && v->lifetime_place == o.root &&
+                 v->lifetime_incarnation == o.incarnation &&
+                 v->lifetime_domain == o.domain &&
                  nl_semantic_value_view(post, v->results[0].value, &ref) &&
-                 ref.reference.place == n->owner_call.root &&
-                 ref.reference.incarnation == p.incarnation &&
+                 ref.reference.place == o.root &&
+                 ref.reference.incarnation == o.incarnation &&
                  nl_semantic_scope_view(post, ref.reference.scope, &scope) &&
                  !scope.active);
             ++optional_reads;
@@ -164,10 +115,9 @@ static int owner(const NLCheckedFragment *f, NLCheckedNodeId id)
         if (v->kind == NL_CHECKED_DESTROY) {
             destroy_start = v->span.start_byte;
             ++ends;
-            NEED(v->lifetime_place == n->owner_call.root &&
-                 v->lifetime_incarnation == p.incarnation &&
-                 v->lifetime_domain == life.domain &&
-                 v->backing == a.allocation_region);
+            NEED(v->lifetime_place == o.root &&
+                 v->lifetime_incarnation == o.incarnation &&
+                 v->lifetime_domain == o.domain && v->backing == o.region);
         }
         if (v->kind == NL_CHECKED_ERASE_SLOT)
             ++erases;
@@ -183,20 +133,20 @@ static int owner(const NLCheckedFragment *f, NLCheckedNodeId id)
             NEED(av && raw && av->result_count == 1 && raw->result_count == 1 &&
                  nl_semantic_value_view(post, av->results[0].value, &avalue) &&
                  nl_semantic_value_view(post, raw->results[0].value, &full) &&
-                 avalue.allocation_region == a.allocation_region &&
-                 full.occupancy.region == a.allocation_region &&
-                 full.occupancy.start == 0 && full.occupancy.length == r.size);
+                 avalue.allocation_region == o.region &&
+                 full.occupancy.region == o.region &&
+                 full.occupancy.start == 0 &&
+                 full.occupancy.length == dead_r.size);
         }
     }
     NEED(ends == 1 && erases == 1 && finals == 1 && frees == 1 &&
          optional_reads == 1 && read_end < destroy_start);
     printf(
         "OPTIONAL same_original_root=%zu same_D=%zu closed_before_EndRoot=1\n",
-        n->owner_call.root, life.domain);
+        o.root, o.domain);
     printf("OWNER actual=%zu root=%zu incarnation=%zu region=%zu domain=%zu "
-           "independent_other_live=%zu definition_steps=5 full_range=%zu\n",
-           id, n->owner_call.root, p.incarnation, a.allocation_region,
-           life.domain, others, r.size);
+           "full_range=%zu\n",
+           id, o.root, o.incarnation, o.region, o.domain, dead_r.size);
     return 1;
 }
 
@@ -215,7 +165,7 @@ static int helper(const NLCheckedFragment *f, NLCheckedNodeId id, Trace *t)
     NLSemanticBindingView input, formal, output;
     NEED(!t->helpers && t->reads == 1 && call && call->body_backed &&
          call->type == u8 && call->result_count == 1 &&
-         call->argument_count == 1 && !call->owner_call.entry_proved && arg &&
+         call->argument_count == 1 && !owner_call(f, id).present && arg &&
          arg->kind == NL_CHECKED_IDENTIFIER && arg->type == u8 &&
          arg->parameter_type == u8 && !arg->next_argument &&
          arg->value_use == NL_VALUE_COPIED && arg->result_count == 1 &&
@@ -251,7 +201,8 @@ static int helper(const NLCheckedFragment *f, NLCheckedNodeId id, Trace *t)
                  init->loan.access == NL_ACCESS_READ &&
                  nl_semantic_scope_view(c, init->loan.scope, &scope) &&
                  !scope.active && read && read->kind == NL_CHECKED_LINK_READ &&
-                 read->field.index == 1 &&
+                 nl_checked_node_view(f, read->first_argument)->field.index ==
+                     1 &&
                  init->span.end_byte < call->span.start_byte &&
                  input.value == init->results[0].value &&
                  init->results[0].value == read->results[0].value);
@@ -380,7 +331,7 @@ static int walk(const NLCheckedFragment *f, Trace *t, Count *out, size_t depth)
             NEED(helper(f, id, t));
             ++out->helpers;
         }
-        if (n->owner_call.entry_proved) {
+        if (owner_call(f, id).present) {
             NEED(t->helpers == 1 && t->helper_owner == f &&
                  t->helper_span.end_byte < n->span.start_byte);
             NEED(owner(f, id));
@@ -392,9 +343,11 @@ static int walk(const NLCheckedFragment *f, Trace *t, Count *out, size_t depth)
             NEED(copy(f, id, t));
             ++out->copies;
         }
-        if (n->kind == NL_CHECKED_LINK_READ && n->field.index == 1) {
-            const NLCheckedNodeView *field =
-                nl_checked_node_view(f, n->first_argument);
+        const NLCheckedNodeView *field =
+            n->kind == NL_CHECKED_LINK_READ
+                ? nl_checked_node_view(f, n->first_argument)
+                : NULL;
+        if (field && field->field.index == 1) {
             const NLCheckedNodeView *ref =
                 field ? nl_checked_node_view(f, field->first_argument) : NULL;
             NLSemanticValueView rv;
@@ -403,22 +356,24 @@ static int walk(const NLCheckedFragment *f, Trace *t, Count *out, size_t depth)
                  ref->result_count == 1 &&
                  nl_semantic_value_view(c, ref->results[0].value, &rv));
             const NLCheckedNodeView *receiver = NULL, *acquisition = NULL;
+            OwnerCall received = {0};
             for (size_t j = 1; j <= nl_checked_node_count(f); ++j) {
                 const NLCheckedNodeView *candidate = nl_checked_node_view(f, j);
-                if (candidate->owner_call.entry_proved)
+                if (owner_call(f, j).present) {
                     receiver = candidate;
+                    received = owner_call(f, j);
+                }
                 if (candidate->kind == NL_CHECKED_REF_FROM_PTR &&
-                    candidate->lifetime_place == n->field.parent)
+                    candidate->lifetime_place == field->field.parent)
                     acquisition = candidate;
             }
             NEED(receiver && acquisition &&
-                 receiver->owner_call.root == n->field.parent &&
-                 acquisition->lifetime_domain == receiver->owner_call.domain &&
-                 acquisition->lifetime_incarnation ==
-                     receiver->owner_call.incarnation &&
+                 received.root == field->field.parent &&
+                 acquisition->lifetime_domain == received.domain &&
+                 acquisition->lifetime_incarnation == received.incarnation &&
                  acquisition->span.end_byte < receiver->span.start_byte);
             printf("PAYLOAD child=%zu original=%zu sample=%zu ref_scope=%zu\n",
-                   n->field.child, n->field.parent, t->sample,
+                   field->field.child, field->field.parent, t->sample,
                    rv.reference.scope);
             ++out->payloads;
             ++t->reads;
@@ -431,7 +386,7 @@ static int walk(const NLCheckedFragment *f, Trace *t, Count *out, size_t depth)
                 nl_checked_node_view(f, n->initializer);
             NEED(trial && trial->kind == NL_CHECKED_TRY_ALLOCATE_ONE &&
                  n->item_count == 2);
-            ++t->matches;
+            const bool second = ++t->matches == 2;
             for (size_t a = 0; a < 2; ++a) {
                 const NLCheckedFragment *arm = nl_checked_match_arm(f, id, a);
                 const NLSemanticContext *ac = nl_checked_context(arm);
@@ -446,7 +401,7 @@ static int walk(const NLCheckedFragment *f, Trace *t, Count *out, size_t depth)
                 Count branch = {0};
                 NEED(walk(arm, t, &branch, depth + 1));
                 if (!a) {
-                    size_t resources = n->captured_frame_closed ? 1 : 0;
+                    size_t resources = second ? 1 : 0;
                     NEED(closed(ac, resources) && !branch.calls &&
                          !branch.copies && !branch.payloads &&
                          !branch.helpers && branch.destroys == resources &&
@@ -454,7 +409,7 @@ static int walk(const NLCheckedFragment *f, Trace *t, Count *out, size_t depth)
                     printf("NORMAL H%zu receiver=0 second_T_write=0 "
                            "releases=%zu\n",
                            resources, branch.frees);
-                } else if (n->captured_frame_closed) {
+                } else if (second) {
                     NEED(closed(ac, 2) && branch.calls == 1 &&
                          branch.copies == 1 && branch.payloads == 1 &&
                          branch.helpers == 1 && branch.destroys == 2 &&
@@ -492,6 +447,7 @@ static int run(const char *path, size_t sample, size_t initial, size_t sibling)
     printf("PARSE status=%d code=%s\n", (int)ps,
            pd.diagnostic.code ? pd.diagnostic.code : "none");
     NEED(ps == NL_PARSE_OK && nl_semantic_create(&c) == NL_CHECK_OK);
+    ordinary_reading(c, unit);
     const NLSyntaxTree *inputs[] = {unit};
     NLCheckStatus ds = nl_semantic_register_function_unit(c, inputs, 1, &ud);
     printf("DEFINITION status=%d code=%s\n", (int)ds,
@@ -501,17 +457,6 @@ static int run(const char *path, size_t sample, size_t initial, size_t sibling)
     NLSemanticSnapshot s;
     NEED(nl_semantic_snapshot(c, &s) && !s.bindings && !s.values && !s.places &&
          !s.domains && !s.backing_regions);
-    size_t definitions = 0;
-    for (size_t i = 1; i <= s.functions; ++i) {
-        NLTypedOwnerDefinition d;
-        if (nl_semantic_function_applicability(c, i, &d)) {
-            NEED(d.definition_checked &&
-                 d.requirements == NL_OWNER_ALL_REQUIREMENTS &&
-                 d.step_count == 5);
-            ++definitions;
-        }
-    }
-    NEED(definitions == 1);
     /* Destroy the source AST before using the owned registered definition. */
     nl_syntax_tree_destroy(unit);
     nl_parser_destroy(parser);

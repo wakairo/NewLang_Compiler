@@ -453,9 +453,6 @@ int main(int argc, char **argv)
     char *original_name = body_owner->parameter_names[0];
     BAD(body_owner->parameter_names[0] = original_name,
         body_owner->parameter_names[0] = replacement_name);
-    bool definition = body_owner->owner_definition.definition_checked;
-    BAD(body_owner->owner_definition.definition_checked = definition,
-        body_owner->owner_definition.definition_checked = true);
     NLTypeId *caller_signature =
         caller->functions[call_saved.function - 1].parameters;
     BAD(caller->functions[call_saved.function - 1].parameters =

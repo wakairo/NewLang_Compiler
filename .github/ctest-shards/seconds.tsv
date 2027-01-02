@@ -313,7 +313,6 @@ p1857_report_policy_rollback_part8.unit	33.19	0	0
 p1857_report_policy_rollback_part9.unit	33.19	0	0
 p1857_report_policy_rollback_part10.unit	33.19	0	0
 p1863_shared_writer_native.integration	1.05	0.51	0.37
-p1863_shared_writer_oom.unit	13.34	4.03	1.94
 p1863_shared_writer_source.integration	6.7	1.5	0.97
 p1878_address_data.integration	1.25	1.95	1.81
 p1882_explicit_numeric.integration	1.29	0.87	2.27
