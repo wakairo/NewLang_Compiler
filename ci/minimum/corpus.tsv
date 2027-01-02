@@ -2524,6 +2524,7 @@ tests/p2596/owner-result-cases/foreign.nl	4	EXTERN-HEADER
 tests/p2596/owner-result-cases/mixed.nl	0	-
 tests/p2596/owner-result-cases/transfer.nl	0	-
 tests/p2596/two_paths.nl	0	-
+tests/p2689/two-owners.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-
