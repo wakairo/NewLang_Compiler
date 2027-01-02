@@ -117,6 +117,24 @@ CASES = {
         + "; end2(t); usize(1)", "release_heap(h); usize(0)"))), (
         ("second-round", "try_heap_array<u8>(usize(4))", "try_heap_array<u8>(usize(1))", ELEMENT),
         ("same-twice", "Two { l: r, r: l }", "Two { l: l, r: l }", USED))),
+    # Each round hands every array one place on. What the last place gets is read some rounds later.
+    "queue": (main_of(take("h", "usize(2)", take("k", "usize(2)", take("g", "usize(2)", "let t = " + rounds(
+        "x = h, y = k, v = g", at("x", 1) + "let m = if (i == usize(2)) { usize(3) } else { usize(2) }; "
+        + take("z", "m", "release_heap(x); continue(y, v, z, i + usize(1));",
+               "release_heap(y); release_heap(v); break x;"), "release_heap(y); release_heap(v); break x;")
+        + f"; {at('t', 1)} release_heap(t); b", "release_heap(h); release_heap(k); usize(0)"),
+        "release_heap(h); usize(0)"))), (
+        ("all-short", "usize(3) } else { usize(2)", "usize(1) } else { usize(1)", ELEMENT),
+        ("one-short", "{ usize(3) }", "{ usize(1) }", ELEMENT))),
+    "queue-fields": (main_of(take("h", "usize(2)", take("k", "usize(2)", "let t = " + rounds(
+        "x = Two { l: h, r: k }", "let Two { l, r } = x; " + at("l", 1)
+        + "let m = if (i == usize(1)) { usize(3) } else { usize(2) }; "
+        + take("z", "m", "release_heap(l); continue(Two { l: r, r: z }, i + usize(1));",
+               "break Two { l: l, r: r };"), "break x;")
+        + "; let Two { l, r } = t; " + at("l", 1) + " release_heap(l); release_heap(r); b",
+        "release_heap(h); usize(0)"))), (
+        ("all-short", "usize(3) } else { usize(2)", "usize(1) } else { usize(1)", ELEMENT),
+        ("one-short", "{ usize(3) }", "{ usize(1) }", ELEMENT))),
     # A number that goes with the array, and the two together.
     "beside": (main_of(take("h", "usize(4)", "let t = " + rounds(
         "x = Buf { data: h, used: usize(1) }", "let low = x@used - usize(1); let Buf { data, used } = x; " + take(
@@ -174,7 +192,7 @@ def apart(text):
             break
     loop = text[start:end]
     kind = ("Buf" if "= Buf {" in loop else "Two" if "= Two {" in loop else "HeapArray<u8>") if text[:start].endswith("let t = ") else "usize"
-    names = [name for name in "hk" if re.search(rf"[=:] {name}\b", loop)]
+    names = [name for name in "hkg" if re.search(rf"[=:] {name}\b", loop)]
     formals = "".join(f"{name}: HeapArray<u8>, " for name in names)
     call = f"way({''.join(name + ', ' for name in names)}c, n)"
     if "return b;" in loop or not names:
