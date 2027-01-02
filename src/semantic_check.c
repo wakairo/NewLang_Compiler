@@ -1523,11 +1523,25 @@ static bool ordinary_product_pointer(const NLSemanticContext *c, NLTypeId type)
            nl_ordinary_copy_product_type(c, c->types[type - 1].view.target);
 }
 
+/* A lifetime-ending authority over a Domain that the caller keeps. */
+static bool ending_domain_ref(const NLSemanticContext *c, NLTypeId type)
+{
+    const NLSemanticTypeView ref = c->types[type - 1].view;
+    return ref.kind == NL_TYPE_REF && ref.is_exclusive &&
+           ref.access == NL_ACCESS_READ &&
+           ref.target == nl_semantic_domain_type(c);
+}
+
+static bool domain_ref(const NLSemanticContext *c, NLTypeId type)
+{
+    return ordinary_domain_read_ref(c, type) || ending_domain_ref(c, type);
+}
+
 static bool has_domain_ref_parameter(const NLSemanticContext *c,
                                      const NLFunctionEntry *function)
 {
     for (size_t i = 0; i < function->count; ++i)
-        if (ordinary_domain_read_ref(c, function->parameters[i]))
+        if (domain_ref(c, function->parameters[i]))
             return true;
     return false;
 }
@@ -11315,11 +11329,12 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
             option = c->values[given - 1].sum_payload;
             expected = c->types[expected - 1].option_target;
         }
-        if (ordinary_domain_read_ref(c, expected)) {
+        if (domain_ref(c, expected)) {
             const NLCheckedNodeView *actual = view(caller, arguments[i]);
             const NLValueId value = one_result(caller, arguments[i]);
             if (!value ||
-                !domain_reference(caller, value, false, false, actual->span))
+                !domain_reference(caller, value, ending_domain_ref(c, expected),
+                                  false, actual->span))
                 return false;
             continue;
         }
@@ -24659,8 +24674,7 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
         nl_ordinary_copy_sum_type(c, type) || ordinary_resource_owner(c, type))
         return true;
     if (ordinary_root_pointer(c, type) ||
-        (parameter &&
-         (ordinary_domain_read_ref(c, type) || span_type(c, type))))
+        (parameter && (domain_ref(c, type) || span_type(c, type))))
         return true;
     const NLSemanticTypeView t = c->types[type - 1].view;
     if (t.kind == NL_TYPE_SUM) {
@@ -24693,11 +24707,11 @@ static bool body_signature(const NLSemanticContext *c,
             return false;
         const bool aggregate = copy_call_aggregate_type(c, type);
         structured |= aggregate;
-        by_value &=
-            aggregate || nl_ordinary_copy_member_type(c, type) ||
-            ordinary_aggregate_ref(c, type) || ordinary_scalar_ref(c, type) ||
-            ordinary_domain_read_ref(c, type) || span_type(c, type) ||
-            ordinary_resource_owner(c, type) || ordinary_root_pointer(c, type);
+        by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
+                    ordinary_aggregate_ref(c, type) ||
+                    ordinary_scalar_ref(c, type) || domain_ref(c, type) ||
+                    span_type(c, type) || ordinary_resource_owner(c, type) ||
+                    ordinary_root_pointer(c, type);
     }
     return !structured || by_value;
 }
@@ -25000,8 +25014,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
             continue;
         }
         NLValueId domain = 0;
-        if (ordinary_domain_read_ref(c, type) ||
-            type == nl_semantic_domain_type(c)) {
+        if (domain_ref(c, type) || type == nl_semantic_domain_type(c)) {
             NLDomainId identity;
             if (!host(&definition, nl_sem_new_domain(c, &identity, &domain),
                       span))
