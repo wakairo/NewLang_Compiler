@@ -31,6 +31,7 @@ typedef struct {
 typedef struct Effect {
     struct Effect *newer, *older; /* by the last time that it was noted */
     NLPlaceId root;
+    size_t name; /* what the entry of the definition calls the root, or zero */
     EffectPath path;
     EffectKind kind;
     size_t last;
@@ -43,9 +44,11 @@ typedef struct {
     bool failed; /* no memory */
 } EffectLog;
 
-/* An effect of a call, by the parameter that lends the storage. */
+/* An effect of a call, by the parameter that lends the storage, or by the name
+ * of a pointer that leads to it. */
 typedef struct {
     size_t parameter;
+    size_t name;     /* or zero. Then the parameter says nothing */
     EffectPath path; /* from what the ref names, or from the Array of a span */
     EffectKind kind;
 } SummaryEffect;
@@ -88,12 +91,12 @@ static bool effect_locate(const NLSemanticContext *c, NLPlaceId place,
     return true;
 }
 
-static void effect_note_path(EffectLog *log, NLPlaceId root,
+static void effect_note_path(EffectLog *log, NLPlaceId root, size_t name,
                              const EffectPath *path, EffectKind kind)
 {
     ++log->clock;
     Effect *e = log->newest;
-    while (e && (e->root != root || e->kind != kind ||
+    while (e && (e->root != root || e->name != name || e->kind != kind ||
                  !effect_same_path(&e->path, path)))
         e = e->older;
     if (e && e->newer) {
@@ -108,6 +111,7 @@ static void effect_note_path(EffectLog *log, NLPlaceId root,
             return;
         }
         e->root = root;
+        e->name = name;
         e->path = *path;
         e->kind = kind;
     }
@@ -127,7 +131,7 @@ static void effect_note(EffectLog *log, const NLSemanticContext *c,
     NLPlaceId root;
     EffectPath path;
     if (effect_locate(c, place, &root, &path))
-        effect_note_path(log, root, &path, kind);
+        effect_note_path(log, root, c->places[root - 1].named, &path, kind);
     else
         log->unknown = ++log->clock;
 }

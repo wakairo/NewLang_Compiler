@@ -236,6 +236,33 @@ copy_call_payload_domain_loan(const CopyCallFrame *frame, NLReferenceFacts ref)
     return NULL;
 }
 
+/* The Domain that the caller of an entry lends. A function whose definition
+ * tells all that it takes for granted is such an entry, for its C. */
+static NLDomainId copy_call_external_domain(const CopyCallFrame *frame,
+                                            NLScopeId scope)
+{
+    while (frame->outer || frame->caller)
+        frame = frame->outer ? frame->outer : frame->caller;
+    const NLCheckedFragment *const f = frame->fragment;
+    const NLSemanticContext *const c = f->context;
+    if (!frame->external || !c->premises_given)
+        return 0;
+    for (NLCheckedNodeId arg = nl_checked_node_view(f, f->root)->first_argument;
+         arg;) {
+        const NLCheckedNodeView *const node = nl_checked_node_view(f, arg);
+        NLSemanticValueView value, held;
+        NLSemanticPlaceView place;
+        if (copy_grant_package(c, node, &value) && value.reference.place &&
+            value.reference.scope == scope &&
+            nl_semantic_place_view(c, value.reference.place, &place) &&
+            place.type == nl_semantic_domain_type(c) &&
+            nl_semantic_value_view(c, place.current_value, &held))
+            return held.domain;
+        arg = node->next_argument;
+    }
+    return 0;
+}
+
 /* A formal can carry an ordinary Domain loan across several calls. Locate
  * the source extent by the checked place, incarnation and scope of the
  * actual capability, including through the caller of the current function. */
@@ -252,6 +279,9 @@ static NLDomainId copy_call_domain_witness(const CopyCallFrame *frame,
         !value.reference.readable)
         return 0;
     const NLReferenceFacts ref = value.reference;
+    const NLDomainId given = copy_call_external_domain(frame, ref.scope);
+    if (given)
+        return given;
     if (ref.occurrence_dependency) {
         const CopyCallLoan *loan = copy_call_payload_domain_loan(frame, ref);
         return loan && loan->payload.place == ref.place &&
@@ -277,6 +307,12 @@ static NLDomainId copy_call_grant_scope(const CopyCallFrame *frame,
 {
     if (root.implicit_local)
         return 0;
+    const NLDomainId given = copy_call_external_domain(frame, ref.scope);
+    if (given)
+        return !root.live || root.incarnation != ref.incarnation ||
+                       root.unreached || root.governing_domain == given
+                   ? given
+                   : 0;
     if (ref.occurrence_dependency) {
         const CopyCallLoan *loan = copy_call_payload_domain_loan(frame, ref);
         return loan && root.live && !root.unreached &&
@@ -4378,11 +4414,19 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
             !ending && plan->world_sealed
                 ? copy_call_link_read_domain(frame, node, &joined)
                 : 0;
+        /* The definition took it for granted that the pointer leads to a root
+         * under this Domain, and each call shows it. */
+        NLSemanticValueView unknown;
+        const bool given =
+            !ending && c->premises_given &&
+            copy_grant_package(c, a, &unknown) && !unknown.reference.place &&
+            !unknown.reference_count &&
+            unknown.reference.provenance == NL_PROVENANCE_UNKNOWN;
         if (node->argument_count != 2 || left >= a->next_argument ||
             a->next_argument == id || !b || b->next_argument ||
             !copy_grant_witness(frame, b, ending,
                                 !ending && to.access == NL_ACCESS_READ) ||
-            (!joined_domain && !copy_grant_pointer(f, a)) ||
+            (!joined_domain && !given && !copy_grant_pointer(f, a)) ||
             from.kind != NL_TYPE_PTR ||
             to.kind != (ending ? NL_TYPE_SLOT : NL_TYPE_REF) ||
             from.target != to.target || !nl_allocated_copy_type(c, from.target))
@@ -4417,11 +4461,12 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
                copy_grant_package(c, a, &pointer) &&
                copy_grant_package(c, b, &witness) &&
                copy_grant_package(c, node, &reference) &&
-               node->lifetime_place == pointer.reference.place &&
-               node->lifetime_incarnation == pointer.reference.incarnation &&
-               reference.reference.place == pointer.reference.place &&
-               reference.reference.incarnation ==
-                   pointer.reference.incarnation &&
+               (given ||
+                (node->lifetime_place == pointer.reference.place &&
+                 node->lifetime_incarnation == pointer.reference.incarnation &&
+                 reference.reference.place == pointer.reference.place &&
+                 reference.reference.incarnation ==
+                     pointer.reference.incarnation)) &&
                reference.reference.scope == witness.reference.scope &&
                reference.reference.occurrence_dependency ==
                    (witness.reference.occurrence_dependency

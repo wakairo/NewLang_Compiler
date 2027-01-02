@@ -88,6 +88,7 @@ typedef struct {
     /* The premises do not tell all that the definition needs, or NULL. */
     const char *more;
     const char *unused; /* why no call can use it, or NULL */
+    bool shown;         /* a call that shows every premise can, all the same */
     bool collected;     /* the definition and all that it calls are checked */
     bool returns;
     EffectSet effects;
@@ -122,6 +123,7 @@ typedef struct {
 typedef struct {
     size_t parameter;
     NLPlaceId place, root;
+    size_t name; /* of the root */
     EffectPath path;
     /* The elements that a span can have, if it is one. */
     bool span;
@@ -310,6 +312,7 @@ static Lent lent_places(const NLSemanticContext *c, const NLTypeId *parameters,
                 lent.failed = true;
                 return lent;
             }
+            at.name = c->places[at.root - 1].named;
             if (at.span && !v.span_open && !v.span_formal &&
                 !c->types[c->places[place - 1].type - 1].view.unknown_extent) {
                 at.start = v.span_start;
@@ -352,6 +355,7 @@ static void effect_add(EffectSet *set, const SummaryEffect *effect,
 {
     for (size_t i = 0; i < set->count; ++i)
         if (set->effects[i].parameter == effect->parameter &&
+            set->effects[i].name == effect->name &&
             set->effects[i].kind == effect->kind &&
             effect_same_path(&set->effects[i].path, &effect->path))
             return;
@@ -366,16 +370,27 @@ static void effects_add(EffectSet *set, EffectLog *log, size_t since,
 {
     set->unknown |= lent->failed || log->unknown > since;
     for (const Effect *e = log->newest; e && e->last > since; e = e->older) {
-        bool found = e->root > places;
+        bool found = e->root > places && !e->name, lends = false;
         /* What a ref to read names can only change through another one. */
         for (size_t i = 0; i < lent->count; ++i) {
             SummaryEffect effect = {.parameter = lent->places[i].parameter,
                                     .kind = e->kind};
+            lends |= lent->places[i].root == e->root;
             if (lent->places[i].writable &&
                 path_from(&lent->places[i], e->root, &e->path, &effect.path)) {
                 effect_add(set, &effect, log);
                 found = true;
             }
+        }
+        /* A pointer leads there, and no ref that the call receives. */
+        if (!found && !lends && e->name) {
+            effect_add(set,
+                       &(SummaryEffect){.parameter = SIZE_MAX,
+                                        .name = e->name,
+                                        .path = e->path,
+                                        .kind = e->kind},
+                       log);
+            found = true;
         }
         set->unknown |= !found;
     }
@@ -386,8 +401,11 @@ static void effects_note(EffectLog *log, const EffectSet *set, const Lent *lent)
 {
     if (set->unknown || lent->failed)
         log->unknown = ++log->clock;
-    for (size_t i = 0; i < set->count; ++i)
-        for (size_t j = 0; j < lent->count; ++j) {
+    for (size_t i = 0; i < set->count; ++i) {
+        if (set->effects[i].name)
+            effect_note_path(log, 0, set->effects[i].name,
+                             &set->effects[i].path, set->effects[i].kind);
+        for (size_t j = 0; !set->effects[i].name && j < lent->count; ++j) {
             const LentPlace *const at = &lent->places[j];
             const EffectPath *const more = &set->effects[i].path;
             if (at->parameter != set->effects[i].parameter)
@@ -400,8 +418,10 @@ static void effects_note(EffectLog *log, const EffectSet *set, const Lent *lent)
             memcpy(path.steps + path.depth, more->steps,
                    more->depth * sizeof(*more->steps));
             path.depth += more->depth;
-            effect_note_path(log, at->root, &path, set->effects[i].kind);
+            effect_note_path(log, at->root, at->name, &path,
+                             set->effects[i].kind);
         }
+    }
 }
 
 /* What a body did to a stand-in, it did to one of the places that the argument
@@ -531,6 +551,9 @@ static const char *summary_unused(const NLSemanticContext *c,
     }
     return NULL;
 }
+
+static bool premises_suffice(const NLSemanticContext *, const NLFunctionEntry *,
+                             const FunctionSummary *);
 
 static bool relation_told(const Relation *r)
 {
@@ -1222,6 +1245,8 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
     fprintf(out, "{\"function\":\"%s\",\"collected\":%s", f->name,
             s->collected ? "true" : "false");
     reason_write(out, "unused", s->unused);
+    fprintf(out, ",\"shown\":%s",
+            s->unused && premises_suffice(c, f, s) ? "true" : "false");
     fputs(",\"premises\":[", out);
     const char *next = "";
     /* The effects and the relations are those of one case: the arguments share
@@ -1300,6 +1325,8 @@ static void summary_complete(const NLSemanticContext *c, size_t function)
         s->unused = "an effect has no name";
     s->collected = true;
     premises_end(c, s);
+    /* An audit opens the bodies all the same, and compares. */
+    s->shown = !c->summaries->lines && s->unused && premises_suffice(c, f, s);
     if (c->summaries->lines && !c->summaries->weakened)
         summary_write(c->summaries->lines, c, f, s);
     if (!summary_body(c, f, s))

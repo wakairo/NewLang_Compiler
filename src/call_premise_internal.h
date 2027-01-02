@@ -331,6 +331,23 @@ static const char *lent_broken(Check *probe, const NLFunctionEntry *f,
     return NULL;
 }
 
+/* The same, and what the arguments themselves depend on. */
+static const char *arguments_broken(const Check *check,
+                                    const NLFunctionEntry *f,
+                                    const FunctionSummary *s,
+                                    const SummaryCall *call, NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    /* The questions tell their answer as a diagnostic. */
+    Check probe = *check;
+    const char *why = lent_broken(&probe, f, s, call, span);
+    for (size_t i = 0; !why && door(DOOR_DEPENDENCY) && i < f->count; ++i)
+        if (!value_free(c, call->values[i], 0))
+            why = "an argument depends on something";
+    c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
+    return why;
+}
+
 /* What no name tells, in the callee and in all that its check relies on. The
  * premises of a definition do not repeat those of a callee whose summary was
  * enough. */
@@ -410,20 +427,13 @@ static void call_premises(const Check *check, const NLFunctionEntry *f,
         next = ",";
         first = first ? first : "two names are one Domain";
     }
-    /* The questions tell their answer as a diagnostic. */
-    Check probe = *check;
-    const bool asks = s->unused;
-    const char *lent = asks ? lent_broken(&probe, f, s, call, span) : NULL;
-    for (size_t i = 0; asks && !lent && door(DOOR_DEPENDENCY) && i < f->count;
-         ++i)
-        if (!value_free(c, call->values[i], 0))
-            lent = "an argument depends on something";
+    const char *const lent =
+        s->unused ? arguments_broken(check, f, s, call, span) : NULL;
     if (lent) {
         fprintf(out, "%s[\"the arguments\",\"%s\",\"denied\"]", next, lent);
         next = ",";
         first = first ? first : lent;
     }
-    c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
     fprintf(out, "%s,\"premises_held\":%zu,\"premises_open\":%zu",
             next[1] ? "" : "]", held, opens);
     rests_on_write(out, c, (size_t)(s - c->summaries->functions) + 1);

@@ -172,6 +172,7 @@ static bool same_effects(const EffectSet *a, const EffectSet *b)
         bool found = false;
         for (size_t j = 0; !found && j < b->count; ++j)
             found = a->effects[i].parameter == b->effects[j].parameter &&
+                    a->effects[i].name == b->effects[j].name &&
                     a->effects[i].kind == b->effects[j].kind &&
                     effect_same_path(&a->effects[i].path, &b->effects[j].path);
         same = found;
